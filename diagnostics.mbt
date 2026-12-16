@@ -39,7 +39,7 @@ pub fn summarize_studies(
       effect: s.effect,
       variance: s.variance,
       confidence: centered_interval(s.effect, z * s.variance.sqrt()),
-      weight: analysis.pool.weights[i],
+      weight: analysis.pool.fitted_weights[i],
       residual,
       q_contribution: residual * residual,
     })

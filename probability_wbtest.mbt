@@ -27,3 +27,16 @@ test "probability domain validation" {
     },
   )
 }
+
+///|
+test "two-sided normal quantiles agree with SciPy at both supported endpoints" {
+  // scipy.stats.norm.isf(alpha / 2); reject a loss of accuracy at the tail.
+  assert_true((normal_critical(0.0001) - 3.890591886413094).abs() < 2.0e-11)
+  assert_true((normal_critical(0.5) - 0.6744897501960817).abs() < 2.0e-11)
+  let mut previous = normal_critical(0.0001)
+  for i in 1..<101 {
+    let current = normal_critical(i.to_double() / 200.0)
+    assert_true(current < previous)
+    previous = current
+  }
+}

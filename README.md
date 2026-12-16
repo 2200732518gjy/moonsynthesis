@@ -12,24 +12,32 @@ MoonSynthesis 是用 MoonBit 实现的独立研究汇总数据 Meta 分析库，
 
 这些功能要求效应方向、量纲、结局定义和采样单位可比较；输入层只能检查数据结构，不能证明研究独立性或可合并性。
 
+## 0.2.4 数值正确性修复
+
+0.2.3 及更早版本的回归预测可能因协变量原点平移发生浮点抵消，错误改变区间甚至是否包含零；请升级后**重新计算**既有回归预测。0.2.4 在拟合的中心化坐标内计算预测均值，并通过 QR 协方差因子的平方范数计算不确定性；公开系数及协方差仍使用原始单位，JSON 字段不变。另修复相关协变量下系数协方差回变换的抵消风险。新增可复现反例、仿射不变性、独立 SVD/似然对照与四后端回归，见 [建模验证](docs/modeling.md)。这些检查仅覆盖列明用例，不是赛事官方通过或零缺陷保证。
+
+二分类对数比先精确计算交叉乘积之差，减少近等风险相减导致的精度损失。JSON 两版协议按十进制原文验证整数，拒绝非零数下溢为零。`Pool.weights`、`Regression.coefficients` 和 `Regression.covariance` 是兼容旧接口的独立快照；写入快照不改变方法返回值、预测或 JSON。
+
 ## 环境与安装
 
-项目及 GitHub CI 固定并验证整套官方 MoonBit 1.0 RC 前最新版工具链：`moonc 0.10.22+124d61d05`、`moon 0.1.20261119`、`moonrun 0.1.20261119`。CI 在每个目标任务开始时逐项检查三者版本，任一不符即失败。Linux/macOS 可使用官方安装器安装固定编译器构建：
+本版源码与 CI 配置固定 `moonc 1.0.0-rc2+ca74ebe6d`、`moon 0.1.20261207`、`moonrun 0.1.20261207`。旧版 `moonc 0.10.22+124d61d05`（moon/moonrun `0.1.20261119`）只用于兼容性复测。CI 在每个目标任务开始时逐项检查三者版本，任一不符即失败。Linux/macOS 可使用官方安装器安装固定编译器构建：
 
 ```sh
 curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moon.sh
-bash /tmp/install-moon.sh 0.10.22+124d61d05
+bash /tmp/install-moon.sh 1.0.0-rc2+ca74ebe6d
+export PATH="$HOME/.moon/bin:$PATH"
+# 在本项目源码根目录验证
 python tools/check_toolchain.py
 ```
 
 核心库和四个示例支持 wasm-gc、wasm、JS、native，批处理 stdin/文件适配器需要 Node.js 22+。Python/R 只用于独立开发验证。
 
-在自己的模块中固定安装本次版本：
+本源码的目标版本为 `0.2.4`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
 
 ```sh
 moon new synthesis-consumer --user example
 cd synthesis-consumer
-moon add 2200732518gjy/moonsynthesis@0.2.3
+moon add 2200732518gjy/moonsynthesis@0.2.4
 ```
 
 此处样例仅在测试中调用依赖，在消费包的 `moon.pkg` 中加入测试专用导入：
@@ -66,14 +74,15 @@ test "study-level moderator model" {
 }
 ```
 
-执行 `moon test --target wasm-gc --deny-warn`。安装的是 `0.2.3`，无须 GitHub 凭据或 MoonCakes token。
+执行 `moon test --target wasm-gc --deny-warn`。公开包安装及运行无须 GitHub 凭据或 MoonCakes token。
 
 ## 从源码快速运行
 
 ```sh
 git clone https://github.com/2200732518gjy/moonsynthesis.git
 cd moonsynthesis
-git checkout v0.2.3
+# 仅在对应 tag 发布后执行；若已有本地候选源码，从下面的 moon run 开始
+git checkout v0.2.4
 moon run examples/quickstart --target wasm-gc
 moon run examples/sensitivity --target wasm-gc
 moon run examples/binary --target wasm-gc
@@ -158,7 +167,7 @@ Normal 使用 z，ModifiedHK 的协方差倍率为 max(1,Q/(k-p))，使用 t(k-p
 ## 边界与数值限制
 
 - 每次基本拟合 2..512 项，研究 ID 唯一且非空；ID/组名各不超过 256 个 UTF-16 单元。留一法要求 3..64 项，累积最多 128 项。亚组要求至少 4 项。
-- alpha 在 [0.0001,0.5]，效应有限、方差有限且正。正态分位数使用 Acklam 有理近似；Student t 使用 Lanczos、正则 beta 连分式与二分。差分检查容差写在验证脚本中，不是任意极端输入的精度保证。
+- alpha 在 [0.0001,0.5]，效应有限、方差有限且正。正态分位数在 [0,4] 以正项级数求中心概率并二分反解；Student t 使用 Lanczos、正则 beta 连分式与二分。差分检查容差写在验证脚本中，不是任意极端输入的精度保证。
 - 使用缩放权重减少 1/v 溢出，但极端动态范围、中间量溢出、合并方差下溢和无法表示的区间都会报错；不承诺处理所有有限 Double 的组合。
 - 请求最大 1048576 个 UTF-16 单元、嵌套深度 16，重复 JSON 键拒绝；Node 入口更严格限制为 1048576 字节并要求有效 UTF-8。
 - CSV 使用 CRLF、全字段引号及双引号转义；危险文本前缀加单引号，因此不是标签的无损存档。SVG 只含静态图形和转义文本，禁用 XML 非法控制字符；很长标签显示序号，完整值保留在 title。长图不分页。
@@ -173,16 +182,18 @@ moon check --target wasm-gc --deny-warn
 moon test --target wasm-gc --deny-warn
 moon build --target wasm-gc --deny-warn
 moon build --target js --release --deny-warn
+python tools/verify_readme.py
 python tools/verify_workflows.py
 python -m pip install -r tools/oracle-requirements.txt
 python tools/verify_oracle.py
 python tools/verify_modeling.py
+python tools/verify_regression_stability.py
 ```
 
-把 wasm-gc 换为 wasm、js、native 可检查其它后端。native 测试/构建需要 C 工具链。CI 在 Linux 对四个后端执行严格检查、构建、测试和四个示例；另执行 REML/回归公开数据及独立优化对照、JS 协议回归、固定种子独立数值差分和格式检查。差分脚本检查 228 次拟合：36 组直接效应×5 个模型/区间组合，以及 12 组×4 种摘要转换。DL/效应转换参考 statsmodels 0.14.5，PM 参考 SciPy 独立括区间求根，正态/t 区间参考 SciPy 分布；不把参考库自身边界行为当作数学真值。见 [验证说明](docs/verification.md)。
+把 wasm-gc 换为 wasm、js、native 可检查其它后端。native 测试/构建需要 C 工具链。本版 CI 配置在 Linux 对四个后端执行严格检查、构建、测试和四个示例；另执行 REML/回归公开数据及独立优化对照、JS 协议回归、固定种子独立数值差分和格式检查。差分脚本检查 228 次拟合：36 组直接效应×5 个模型/区间组合，以及 12 组×4 种摘要转换。DL/效应转换参考 statsmodels 0.14.5，PM 参考 SciPy 独立括区间求根，正态/t 区间参考 SciPy 分布；不把参考库自身边界行为当作数学真值。见 [验证说明](docs/verification.md)。
 
 ## 结构、许可与来源
 
 根目录 `.mbt` 是实际统计、协议和报告引擎；`cmd/protocol` 是可移植入口；`tools/synthesis.mjs` 仅负责 Node IO；`examples` 是四种下游工作流；[架构](docs/architecture.md) 说明数据流。
 
-本项目的原创代码采用 [MIT](LICENSE)；`fixtures/metafor-bcg` 的公开数据与派生基准独立按 GPL-2.0-or-later 分发，见其 README/COPYING。运行依赖 MoonBit core；成熟统计公式和参考实现仅用于设计/验证，不捆绑第三方统计实现源码。来源、参考约定差异与 AI 使用披露见 [ATTRIBUTION.md](ATTRIBUTION.md)；Apache-2.0 第三方系数表的许可和归属见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [LICENSE-APACHE-2.0](LICENSE-APACHE-2.0)。查重记录见 [语义边界](docs/competition/duplicate-check.md)。[CHANGELOG.md](CHANGELOG.md) 记录本次发布能力。AI 参与了选题研究、代码、文档和测试编写；正确性依赖可复现验证，仍可能存在未覆盖问题。
+本项目的原创代码采用 [MIT](LICENSE)；`fixtures/metafor-bcg` 的公开数据与派生基准独立按 GPL-2.0-or-later 分发，见其 README/COPYING。运行依赖 MoonBit core；成熟统计公式和参考实现仅用于设计/验证，不捆绑第三方统计实现源码。来源、参考约定差异与 AI 使用披露见 [ATTRIBUTION.md](ATTRIBUTION.md)；Apache-2.0 第三方系数表的许可和归属见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [LICENSE-APACHE-2.0](LICENSE-APACHE-2.0)。查重记录见 [语义边界](docs/competition/duplicate-check.md)。[CHANGELOG.md](CHANGELOG.md) 记录各版本变化。AI 参与了选题研究、代码、文档和测试编写；正确性依赖可复现验证，仍可能存在未覆盖问题。

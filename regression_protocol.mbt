@@ -2,16 +2,7 @@
 /// Protocol v2 adds regression without changing the public v1 Request record.
 /// All work and predictions finish before any successful response is emitted.
 fn execute_model_text(text : String) -> Json raise SynthesisError {
-  if text.length() > 1048576 {
-    raise Invalid("request exceeds 1048576 UTF-16 code units")
-  }
-  let value = @json.parse(
-    text,
-    max_nesting_depth=16,
-    reject_duplicate_keys=true,
-  ) catch {
-    _ => raise Invalid("invalid JSON, duplicate key, or excessive nesting")
-  }
+  let value = parse_bounded_json(text)
   let o = object_value(value, "request")
   let version = count_value(required(o, "version"), "version")
   if version != 2 {

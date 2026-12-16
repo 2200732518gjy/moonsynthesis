@@ -165,3 +165,32 @@ test "regression validates alpha, names, prediction and finite arithmetic" {
     ),
   )
 }
+
+///|
+test "v2 JSON nesting is bounded consistently across parser versions" {
+  let within = "{\"version\":2,\"deep\":" +
+    String::make(15, '[') +
+    "0" +
+    String::make(15, ']') +
+    "}"
+  let within_error = try {
+    ignore(execute_model_text(within))
+    "accepted"
+  } catch {
+    Invalid(message) => message
+  }
+  assert_eq(within_error, "unknown field: deep")
+
+  let beyond = "{\"version\":2,\"deep\":" +
+    String::make(16, '[') +
+    "0" +
+    String::make(16, ']') +
+    "}"
+  let beyond_error = try {
+    ignore(execute_model_text(beyond))
+    "accepted"
+  } catch {
+    Invalid(message) => message
+  }
+  assert_eq(beyond_error, "invalid JSON, duplicate key, or excessive nesting")
+}

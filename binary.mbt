@@ -61,6 +61,19 @@ fn binary_cells(
 }
 
 ///|
+/// The cells are integers or half-integers. Doubled cross products fit in
+/// Int64 (at most (2*100000001)^2); subtract there to retain one-unit gaps.
+fn binary_log_ratio(a : Double, b : Double, c : Double, d : Double) -> Double {
+  let num = (2.0 * a).to_int64() * (2.0 * b).to_int64()
+  let den = (2.0 * c).to_int64() * (2.0 * d).to_int64()
+  if num >= den {
+    @math.ln_1p((num - den).to_double() / den.to_double())
+  } else {
+    -@math.ln_1p((den - num).to_double() / num.to_double())
+  }
+}
+
+///|
 /// Log odds ratio with the Woolf inverse-cell variance on adjusted cells.
 pub fn log_odds_ratio(
   id : String,
@@ -70,7 +83,7 @@ pub fn log_odds_ratio(
   group~ : String = "",
 ) -> Study raise SynthesisError {
   let (a, b, c, d) = binary_cells(treatment, control, correction)
-  let effect = @math.ln(a) + @math.ln(d) - @math.ln(b) - @math.ln(c)
+  let effect = binary_log_ratio(a, d, b, c)
   let variance = 1.0 / a + 1.0 / b + 1.0 / c + 1.0 / d
   study(id, effect, variance, group~)
 }
@@ -85,7 +98,7 @@ pub fn log_risk_ratio(
   group~ : String = "",
 ) -> Study raise SynthesisError {
   let (a, b, c, d) = binary_cells(treatment, control, correction)
-  let effect = @math.ln(a / (a + b)) - @math.ln(c / (c + d))
-  let variance = 1.0 / a - 1.0 / (a + b) + 1.0 / c - 1.0 / (c + d)
+  let effect = binary_log_ratio(a, c + d, c, a + b)
+  let variance = b / (a * (a + b)) + d / (c * (c + d))
   study(id, effect, variance, group~)
 }

@@ -40,4 +40,18 @@ for bad in [b'\xff', b'x'*1048577]:
     assert invoke(bad).returncode == 2
 assert json.loads(invoke(body, file=True).stdout)['ok']
 assert invoke(b'x'*1048577, file=True).returncode == 2
-print(json.dumps(dict(workflow='seven outputs, sensitivity, hostile labels, malformed JSON, bounded UTF8 IO', passed=True)))
+# Preserve the exact decimal token through both dispatch paths.
+for version in (1, 2):
+    req = dict(version=version, studies=[
+        dict(id=k, kind='log-rr', treatment=dict(events=99999999, total=100000000),
+             control=dict(events=99999998, total=99999999)) for k in ('a','b')])
+    if version == 2:
+        req.update(names=[], moderators=[[], []], predict=[[]])
+    doc = json.dumps(req)
+    for token, valid in [(f'{version}00e-2', True), (f'{version}.00000000000000000001', False)]:
+        sample = doc.replace(f'"version": {version}', f'"version": {token}')
+        assert json.loads(invoke(sample.encode()).stdout)['ok'] is valid
+    for token, valid in [('999999990e-1', True), ('99999999.000000001', False), ('1e-999', False)]:
+        sample = doc.replace('"events": 99999999', f'"events": {token}')
+        assert json.loads(invoke(sample.encode()).stdout)['ok'] is valid
+print(json.dumps(dict(workflow='seven outputs, sensitivity, hostile labels, malformed JSON, bounded UTF8 IO, v1/v2 exact integer tokens', passed=True)))

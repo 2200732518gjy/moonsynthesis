@@ -2,7 +2,7 @@
 /// A weighted fit in dimensionless variance/effect and centered design units.
 priv struct QrFit {
   beta : Array[Double]
-  covariance : Array[Array[Double]]
+  inverse : Array[Array[Double]]
   residual_q : Double
   score : Double
 }
@@ -85,15 +85,6 @@ fn weighted_qr(
       inverse[j][col] = a / r[j][j]
     }
   }
-  let covariance = Array::makei(p, _ => zeros(p))
-  for j in 0..<p {
-    for l in 0..<p {
-      for h in 0..<p {
-        covariance[j][l] = covariance[j][l] + inverse[j][h] * inverse[l][h]
-      }
-      require_finite(covariance[j][l], "regression covariance")
-    }
-  }
   let mut residual_q = 0.0
   let mut score = 0.0
   for i in 0..<k {
@@ -110,7 +101,7 @@ fn weighted_qr(
   }
   require_finite(residual_q, "regression residual Q")
   require_finite(score, "REML score")
-  { beta, covariance, residual_q, score, }
+  { beta, inverse, residual_q, score, }
 }
 
 ///|

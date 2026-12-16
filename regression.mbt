@@ -15,7 +15,6 @@ pub extend Coefficient with ToJson::{to_json}
 ///|
 /// A fitted study-level model with an implicit intercept. Private construction
 /// prevents invalid fitted objects from reaching the prediction operation.
-#derive(ToJson)
 pub struct Regression {
   model : Model
   count : Int32
@@ -26,8 +25,38 @@ pub struct Regression {
   iterations : Int32
   inference : Inference
   alpha : Double
+  // Preserve the public 0.2.3 fields as independent snapshots.
+  priv fitted_coefficients : Array[Coefficient]
+  priv fitted_covariance : Array[Array[Double]]
   coefficients : Array[Coefficient]
   covariance : Array[Array[Double]]
+  priv prediction_center : Array[Double]
+  priv prediction_scale : Array[Double]
+  priv effect_origin : Double
+  priv effect_scale : Double
+  priv prediction_beta : Array[Double]
+  priv prediction_inverse : Array[Array[Double]]
+  priv prediction_factor : Double
+}
+
+///|
+// Keep the existing public JSON schema: numerical working coordinates are
+// private implementation state, not additional protocol fields.
+pub impl ToJson for Regression with fn to_json(self) {
+  let fields : Map[String, Json] = {
+    "model": Json(self.model),
+    "count": Json(self.count),
+    "residual_df": Json(self.residual_df),
+    "tau2": Json(self.tau2),
+    "residual_q": Json(self.residual_q),
+    "residual_heterogeneity_q": Json(self.residual_heterogeneity_q),
+    "iterations": Json(self.iterations),
+    "inference": Json(self.inference),
+    "alpha": Json(self.alpha),
+    "coefficients": Json(self.fitted_coefficients),
+    "covariance": Json(self.fitted_covariance),
+  }
+  Json(fields)
 }
 
 ///|
@@ -40,7 +69,7 @@ pub fn Regression::tau2(self : Regression) -> Double {
 
 ///|
 pub fn Regression::coefficients(self : Regression) -> Array[Coefficient] {
-  self.coefficients.copy()
+  self.fitted_coefficients.copy()
 }
 
 ///|
@@ -147,23 +176,35 @@ pub fn meta_regression(
     transform[0][j] = -center[j - 1] * transform[j][j]
   }
   let estimates = zeros(p)
+  // Transform the covariance FACTOR, not a dense covariance quadratic form.
+  // This also prevents cancellation in the reported intercept uncertainty
+  // when the moderators are correlated, even before prediction is requested.
+  let coefficient_root = Array::makei(p, _ => zeros(p))
   let covariance = Array::makei(p, _ => zeros(p))
   for j in 0..<p {
     for h in 0..<p {
       estimates[j] = estimates[j] + transform[j][h] * fit.beta[h]
+      for l in 0..<p {
+        coefficient_root[j][h] = coefficient_root[j][h] +
+          transform[j][l] * fit.inverse[l][h]
+      }
+      coefficient_root[j][h] = coefficient_root[j][h] * factor.sqrt()
+      require_finite(coefficient_root[j][h], "coefficient covariance factor")
     }
     if j == 0 {
       estimates[j] = estimates[j] + origin
     }
     require_finite(estimates[j], "coefficient estimate")
-    for l in 0..<p {
-      for a in 0..<p {
-        for b in 0..<p {
-          covariance[j][l] = covariance[j][l] +
-            transform[j][a] * fit.covariance[a][b] * transform[l][b] * factor
-        }
+  }
+  for j in 0..<p {
+    for l in 0..<(j + 1) {
+      let mut value = 0.0
+      for h in 0..<p {
+        value = value + coefficient_root[j][h] * coefficient_root[l][h]
       }
-      require_finite(covariance[j][l], "coefficient covariance")
+      require_finite(value, "coefficient covariance")
+      covariance[j][l] = value
+      covariance[l][j] = value
     }
   }
   let coefficients : Array[Coefficient] = []
@@ -193,8 +234,17 @@ pub fn meta_regression(
     iterations,
     inference,
     alpha,
-    coefficients,
-    covariance,
+    coefficients: coefficients.copy(),
+    covariance: covariance.map(row => row.copy()),
+    fitted_coefficients: coefficients,
+    fitted_covariance: covariance,
+    prediction_center: center,
+    prediction_scale: scale,
+    effect_origin: origin,
+    effect_scale: yscale,
+    prediction_beta: fit.beta,
+    prediction_inverse: fit.inverse,
+    prediction_factor: factor,
   }
 }
 
@@ -218,28 +268,57 @@ pub fn Regression::predict(
   self : Regression,
   moderators : Array[Double],
 ) -> RegressionPrediction raise SynthesisError {
-  let p = self.coefficients.length()
+  let p = self.fitted_coefficients.length()
   if moderators.length() != p - 1 {
     raise Invalid("prediction row width differs from fitted model")
   }
   for a in moderators {
     require_finite(a, "prediction moderator")
   }
-  let x = Array::makei(p, j => if j == 0 { 1.0 } else { moderators[j - 1] })
-  let mut estimate = 0.0
-  let mut variance = 0.0
+  // Never evaluate x' Cov(raw beta) x in original coordinates: large
+  // moderator origins turn a small positive variance into subtraction of
+  // enormous rounded terms. Retain the fitted QR coordinates for BOTH mean
+  // and uncertainty. Cov(beta_scaled) = R^-1 R^-T, so variance is a sum of
+  // squares, not a potentially negative quadratic-form cancellation.
+  let x = Array::makei(p, j => {
+    if j == 0 {
+      1.0
+    } else {
+      (moderators[j - 1] - self.prediction_center[j - 1]) /
+      self.prediction_scale[j - 1]
+    }
+  })
+  let mut scaled_mean = 0.0
+  let components = zeros(p)
+  let mut largest = 0.0
   for j in 0..<p {
-    estimate = estimate + x[j] * self.coefficients[j].estimate
+    require_finite(x[j], "scaled prediction moderator")
+    scaled_mean = scaled_mean + x[j] * self.prediction_beta[j]
     for l in 0..<p {
-      variance = variance + x[j] * self.covariance[j][l] * x[l]
+      components[l] = components[l] + x[j] * self.prediction_inverse[j][l]
     }
   }
+  for a in components {
+    require_finite(a, "prediction QR projection")
+    largest = largest.max(a.abs())
+  }
+  if largest <= 0.0 {
+    raise Invalid("prediction mean variance underflow")
+  }
+  let mut sum_squares = 0.0
+  for a in components {
+    let scaled = a / largest
+    sum_squares = sum_squares + scaled * scaled
+  }
+  let estimate = self.effect_origin + self.effect_scale * scaled_mean
+  let standard_error = self.effect_scale *
+    (largest * (sum_squares * self.prediction_factor).sqrt())
+  let variance = standard_error * standard_error
   require_finite(estimate, "predicted mean")
   require_finite(variance, "prediction mean variance")
   if variance <= 0.0 {
-    raise Invalid("prediction mean variance underflow or cancellation")
+    raise Invalid("prediction mean variance underflow")
   }
-  let standard_error = variance.sqrt()
   let critical = match self.inference {
     Normal => normal_critical(self.alpha)
     ModifiedHK => student_critical(self.alpha, self.residual_df)

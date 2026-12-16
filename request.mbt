@@ -62,8 +62,18 @@ fn text_value(value : Json, label : String) -> String raise SynthesisError {
 ///|
 fn number_value(value : Json, label : String) -> Double raise SynthesisError {
   match value {
-    Number(n, ..) => {
+    Number(n, repr~) => {
       require_finite(n, label)
+      if n == 0.0 && repr is Some(raw) {
+        for ch in raw {
+          if ch == 'e' || ch == 'E' {
+            break
+          }
+          if ch >= '1' && ch <= '9' {
+            raise Invalid(label + " underflows Double")
+          }
+        }
+      }
       n
     }
     _ => raise Invalid(label + " must be a finite number")
@@ -71,10 +81,53 @@ fn number_value(value : Json, label : String) -> Double raise SynthesisError {
 }
 
 ///|
-/// Only integer-valued in-range Doubles may cross into count arithmetic.
+/// For a validated JSON number, test divisibility by the exact decimal
+/// scale before rounding to Double. Even 0.99999999999999999 rounds to 1.
+fn integral_decimal(raw : StringView) -> Bool {
+  let mut fraction = false
+  let mut decimal_places = 0
+  let mut zeros = 0
+  let mut nonzero = false
+  let mut in_exponent = false
+  let mut negative = false
+  let mut exponent = 0
+  for ch in raw {
+    match ch {
+      '.' => fraction = true
+      'e' | 'E' => in_exponent = true
+      '-' => negative = in_exponent
+      '+' => ()
+      _ =>
+        if in_exponent {
+          // Nothing beyond the maximum token length can affect divisibility.
+          if exponent < 1048576 {
+            exponent = exponent * 10 + ch.to_int() - '0'.to_int()
+          }
+        } else {
+          if fraction {
+            decimal_places += 1
+          }
+          if ch == '0' {
+            zeros += 1
+          } else {
+            zeros = 0
+            nonzero = true
+          }
+        }
+    }
+  }
+  let shift = if negative { -exponent } else { exponent }
+  !nonzero || zeros + shift >= decimal_places
+}
+
+///|
 fn count_value(value : Json, label : String) -> Int32 raise SynthesisError {
   let n = number_value(value, label)
-  if n < 0.0 || n > 100000000.0 || n.floor() != n {
+  let integral = match value {
+    Number(_, repr=Some(raw)) => integral_decimal(raw)
+    _ => n.floor() == n
+  }
+  if !integral || n < 0.0 || n > 100000000.0 || n.floor() != n {
     raise Invalid(label + " must be an integer in 0..100000000")
   }
   n.to_int()
@@ -106,19 +159,57 @@ fn direct_study(value : Json) -> Study raise SynthesisError {
 }
 
 ///|
-/// Parse protocol version 1. JSON nesting, duplicate keys, and total size
-/// are bounded before fitting; output choices never name filesystem paths.
-pub fn parse_request(text : String) -> Request raise SynthesisError {
+/// Reject JSON with more than 16 nested arrays or objects, ignoring structural
+/// characters inside strings. This keeps the request contract independent of
+/// parser-specific depth-limit behavior across supported MoonBit toolchains.
+fn check_json_nesting_depth(text : String) -> Unit raise SynthesisError {
+  let mut depth = 0
+  let mut in_string = false
+  let mut escaped = false
+  for c in text {
+    if in_string {
+      if escaped {
+        escaped = false
+      } else {
+        match c {
+          '\\' => escaped = true
+          '"' => in_string = false
+          _ => ()
+        }
+      }
+    } else {
+      match c {
+        '"' => in_string = true
+        '{' | '[' => {
+          depth += 1
+          if depth > 16 {
+            raise Invalid("invalid JSON, duplicate key, or excessive nesting")
+          }
+        }
+        '}' | ']' => if depth > 0 { depth -= 1 }
+        _ => ()
+      }
+    }
+  }
+}
+
+///|
+/// Parse bounded JSON while consistently rejecting duplicate object keys.
+fn parse_bounded_json(text : String) -> Json raise SynthesisError {
   if text.length() > 1048576 {
     raise Invalid("request exceeds 1048576 UTF-16 code units")
   }
-  let value = @json.parse(
-    text,
-    max_nesting_depth=16,
-    reject_duplicate_keys=true,
-  ) catch {
+  check_json_nesting_depth(text)
+  @json.parse(text, reject_duplicate_keys=true, preserve_number_repr=true) catch {
     _ => raise Invalid("invalid JSON, duplicate key, or excessive nesting")
   }
+}
+
+///|
+/// Parse protocol version 1. JSON nesting, duplicate keys, and total size
+/// are bounded before fitting; output choices never name filesystem paths.
+pub fn parse_request(text : String) -> Request raise SynthesisError {
+  let value = parse_bounded_json(text)
   let o = object_value(value, "request")
   exact_keys(o, ["version", "model", "inference", "alpha", "studies", "outputs"])
   if count_value(required(o, "version"), "version") != 1 {

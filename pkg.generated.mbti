@@ -181,13 +181,13 @@ pub fn Model::equal(Self, Self) -> Bool
 pub fn Model::not_equal(Self, Self) -> Bool
 pub fn Model::to_json(Self) -> @json.Json
 
-#derive(@json.ToJson)
 pub struct Pool {
   estimate : Double
   variance : Double
   weights : Array[Double]
   tau2 : Double
   residual_q : Double
+  // private fields
 }
 pub fn Pool::estimate(Self) -> Double
 pub fn Pool::residual_q(Self) -> Double
@@ -195,8 +195,8 @@ pub fn Pool::tau2(Self) -> Double
 pub fn Pool::to_json(Self) -> @json.Json
 pub fn Pool::variance(Self) -> Double
 pub fn Pool::weights(Self) -> Array[Double]
+pub impl @json.ToJson for Pool
 
-#derive(@json.ToJson)
 pub struct Regression {
   model : Model
   count : Int32
@@ -209,12 +209,14 @@ pub struct Regression {
   alpha : Double
   coefficients : Array[Coefficient]
   covariance : Array[Array[Double]]
+  // private fields
 }
 pub fn Regression::coefficients(Self) -> Array[Coefficient]
 pub fn Regression::predict(Self, Array[Double]) -> RegressionPrediction raise SynthesisError
 pub fn Regression::residual_df(Self) -> Int32
 pub fn Regression::tau2(Self) -> Double
 pub fn Regression::to_json(Self) -> @json.Json
+pub impl @json.ToJson for Regression
 
 #derive(@json.ToJson)
 pub(all) struct RegressionPrediction {

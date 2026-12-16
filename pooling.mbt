@@ -1,12 +1,25 @@
 ///|
 /// Point estimates, uncertainty and normalized weights; no mutable state escapes.
-#derive(ToJson)
 pub struct Pool {
   estimate : Double
   variance : Double
+  // Legacy field is a snapshot; mutation must not affect methods or JSON.
   weights : Array[Double]
+  priv fitted_weights : Array[Double]
   tau2 : Double
   residual_q : Double
+}
+
+///|
+pub impl ToJson for Pool with fn to_json(self) {
+  let fields : Map[String, Json] = {
+    "estimate": Json(self.estimate),
+    "variance": Json(self.variance),
+    "weights": Json(self.fitted_weights),
+    "tau2": Json(self.tau2),
+    "residual_q": Json(self.residual_q),
+  }
+  Json(fields)
 }
 
 ///|
@@ -24,7 +37,7 @@ pub fn Pool::variance(self : Pool) -> Double {
 
 ///|
 pub fn Pool::weights(self : Pool) -> Array[Double] {
-  self.weights.copy()
+  self.fitted_weights.copy()
 }
 
 ///|
@@ -79,7 +92,14 @@ pub fn pool_at(
     q = q + residual * residual
   }
   require_finite(q, "residual Q")
-  { estimate, variance, weights, tau2, residual_q: q, }
+  {
+    estimate,
+    variance,
+    weights: weights.copy(),
+    fitted_weights: weights,
+    tau2,
+    residual_q: q,
+  }
 }
 
 ///|

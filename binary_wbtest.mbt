@@ -26,3 +26,17 @@ test "binary log ratios and explicit correction" {
   }
   assert_true(double)
 }
+
+///|
+test "almost equal high event rates preserve a one-unit cross product difference" {
+  let a : BinaryArm = { events: 99999999, total: 100000000, }
+  let b : BinaryArm = { events: 99999998, total: 99999999, }
+  let rr = log_risk_ratio("rr", a, b)
+  let odds = log_odds_ratio("or", a, b)
+  // 60-digit decimal log of exact integer ratios, not rounded probabilities.
+  assert_true((rr.effect / 1.0000000200000004e-16 - 1.0).abs() < 1.0e-13)
+  assert_true((odds.effect / 1.0000000150000003e-8 - 1.0).abs() < 1.0e-13)
+  assert_true((rr.effect + log_risk_ratio("rr", b, a).effect).abs() < 1.0e-29)
+  assert_true((odds.effect + log_odds_ratio("or", b, a).effect).abs() < 1.0e-21)
+  assert_true(log_risk_ratio("equal", a, a).effect == 0.0)
+}

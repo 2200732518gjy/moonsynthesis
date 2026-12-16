@@ -1,11 +1,12 @@
 """Enforce the exact MoonBit toolchain used by CI and documented releases."""
 import re
+import shutil
 import subprocess
 
 EXPECTED = {
-    "moonc": ("moonc", "-v", r"v0\.10\.22\+124d61d05"),
-    "moon": ("moon", "version", r"moon 0\.1\.20261119\b"),
-    "moonrun": ("moonrun", "--version", r"moonrun 0\.1\.20261119\b"),
+    "moonc": ("moonc", "-v", r"v1\.0\.0-rc2\+ca74ebe6d(?=\s|$)"),
+    "moon": ("moon", "version", r"moon 0\.1\.20261207\b"),
+    "moonrun": ("moonrun", "--version", r"moonrun 0\.1\.20261207\b"),
 }
 
 for name, (executable, argument, pattern) in EXPECTED.items():
@@ -13,6 +14,6 @@ for name, (executable, argument, pattern) in EXPECTED.items():
         [executable, argument], capture_output=True, text=True, check=True
     )
     output = (result.stdout + result.stderr).strip()
-    print(output)
+    print(shutil.which(executable), output)
     if re.search(pattern, output) is None:
         raise SystemExit(f"{name} does not match the required toolchain: {pattern}")
