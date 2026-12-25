@@ -4,9 +4,9 @@ import shutil
 import subprocess
 
 EXPECTED = {
-    "moonc": ("moonc", "-v", r"v1\.0\.0-rc2\+ca74ebe6d(?=\s|$)"),
-    "moon": ("moon", "version", r"moon 0\.1\.20261207\b"),
-    "moonrun": ("moonrun", "--version", r"moonrun 0\.1\.20261207\b"),
+    "moonc": ("moonc", "-v", r"v1\.0\.0-rc3\+59b6157b9(?=\s|$)"),
+    "moon": ("moon", "version", r"moon 0\.1\.20261218\b"),
+    "moonrun": ("moonrun", "--version", r"moonrun 0\.1\.20261218\b"),
 }
 
 for name, (executable, argument, pattern) in EXPECTED.items():

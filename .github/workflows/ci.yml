@@ -20,7 +20,7 @@ jobs:
         shell: bash
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moon.sh
-          bash /tmp/install-moon.sh 1.0.0-rc2+ca74ebe6d
+          bash /tmp/install-moon.sh 1.0.0-rc3+59b6157b9
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
       # Pin and assert the compiler, Moon CLI and moonrun used by every CI job.
       - name: Verify complete toolchain versions

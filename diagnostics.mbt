@@ -28,10 +28,11 @@ pub fn summarize_studies(
 ) -> Array[StudySummary] raise SynthesisError {
   let analysis = analyze(studies, model~, inference~, alpha~)
   let z = normal_critical(alpha)
+  let (_, origin, offset) = pooled_centered(studies, analysis.pool.tau2)
   let output : Array[StudySummary] = []
   for i in 0..<studies.length() {
     let s = studies[i]
-    let residual = (s.effect - analysis.pool.estimate) /
+    let residual = (s.effect - origin - offset) /
       (s.variance + analysis.pool.tau2).sqrt()
     output.push({
       id: s.id,
@@ -64,6 +65,9 @@ pub fn exponentiate_interval(
   require_finite(upper, "ratio upper endpoint")
   if lower <= 0.0 {
     raise Invalid("ratio endpoint underflow")
+  }
+  if interval.lower < interval.upper && lower >= upper {
+    raise Invalid("distinct interval endpoints collapse on the ratio scale")
   }
   { lower, upper, }
 }

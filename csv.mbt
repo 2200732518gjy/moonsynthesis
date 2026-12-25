@@ -4,7 +4,8 @@
 /// numeric cells stay numeric. CSV therefore is a safe report, not lossless storage.
 fn csv_text(value : String) -> String {
   let trimmed = value.trim()
-  let dangerous = trimmed.has_prefix("=") ||
+  let dangerous = value.has_prefix("'") ||
+    trimmed.has_prefix("=") ||
     trimmed.has_prefix("+") ||
     trimmed.has_prefix("-") ||
     trimmed.has_prefix("@") ||

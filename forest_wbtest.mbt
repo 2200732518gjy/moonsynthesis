@@ -14,3 +14,13 @@ test "forest escapes hostile text and rejects forbidden XML controls" {
   }
   assert_true(bad)
 }
+
+///|
+test "XML text preserves CR, LF and literal character references" {
+  let rows = [study("a\rb", 1.0, 1.0), study("a\nb", 2.0, 1.0)]
+  let svg = render_forest(rows, title="x\r\ny&#13;")
+  assert_false(svg.contains("\r"))
+  assert_true(svg.contains("<title>x&#13;\ny&amp;#13;</title>"))
+  assert_true(svg.contains("<title>a&#13;b / "))
+  assert_true(svg.contains("<title>a\nb / "))
+}

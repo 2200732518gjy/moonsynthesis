@@ -12,6 +12,15 @@ MoonSynthesis 是用 MoonBit 实现的独立研究汇总数据 Meta 分析库，
 
 这些功能要求效应方向、量纲、结局定义和采样单位可比较；输入层只能检查数据结构，不能证明研究独立性或可合并性。
 
+## 0.2.5 数值与导出修复
+
+复验本节请在 0.2.5 源码目录执行文末命令；`verify_readme.py` 通过临时工作区引用当前源树，不从注册表取代它。公开 API 与 JSON 字段不变。对旧版中病态设计、极端权重、近似重合的区间、多峰 REML 以及有重名风险的导出，请用修订源码重新计算。
+
+- 逆方差合并按精度选取中心，补偿权重除法、乘积与求和的舍入误差；计算 Q 和诊断行会保留均值的低位，因此直接减去打印出来的均值可能无法复现残差。DL 分母累加成对权重积，PM 由最小方差自适应扩展括根区间，正根复核 `|Q−df| ≤ 1e-10 × df`。
+- 回归对列归一化后的加权设计做整体条件检查，显式拒绝秩亏及严重病态设计。近乎精确拟合时复用 QR 因子校正残差，预测保留大系数相消时的低位。REML 自适应细分可疑区间，再比较边界与内部极大值。算法限制见[建模说明](docs/modeling.md)。
+- 纯截距回归与 REML 合并共用加权均值和方差；含协变量时用二进制幂缩放并补偿 QR 投影乘积。SVG 标题中的回车通过字符引用保留，XML 解析后仍可区分 CR、LF、CRLF。
+- 正半径区间若端点舍入到中心，或非退化对数区间取指数后两端重合，则明确报错，不返回虚假零宽度。只请求 `tau_reml` 或 `random_reml` 不构造区间。
+
 ## 0.2.4 数值正确性修复
 
 0.2.3 及更早版本的回归预测可能因协变量原点平移发生浮点抵消，错误改变区间甚至是否包含零；请升级后**重新计算**既有回归预测。0.2.4 在拟合的中心化坐标内计算预测均值，并通过 QR 协方差因子的平方范数计算不确定性；公开系数及协方差仍使用原始单位，JSON 字段不变。另修复相关协变量下系数协方差回变换的抵消风险。新增可复现反例、仿射不变性、独立 SVD/似然对照与四后端回归，见 [建模验证](docs/modeling.md)。这些检查仅覆盖列明用例，不是赛事官方通过或零缺陷保证。
@@ -20,11 +29,11 @@ MoonSynthesis 是用 MoonBit 实现的独立研究汇总数据 Meta 分析库，
 
 ## 环境与安装
 
-本版源码与 CI 配置固定 `moonc 1.0.0-rc2+ca74ebe6d`、`moon 0.1.20261207`、`moonrun 0.1.20261207`。旧版 `moonc 0.10.22+124d61d05`（moon/moonrun `0.1.20261119`）只用于兼容性复测。CI 在每个目标任务开始时逐项检查三者版本，任一不符即失败。Linux/macOS 可使用官方安装器安装固定编译器构建：
+本版源码与 CI 配置固定 `moonc 1.0.0-rc3+59b6157b9`、`moon 0.1.20261218`、`moonrun 0.1.20261218`。旧版 `moonc 0.10.22+124d61d05`（moon/moonrun `0.1.20261119`）只用于兼容性复测。CI 在每个目标任务开始时逐项检查三者版本，任一不符即失败。Linux/macOS 可使用官方安装器安装固定编译器构建：
 
 ```sh
 curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o /tmp/install-moon.sh
-bash /tmp/install-moon.sh 1.0.0-rc2+ca74ebe6d
+bash /tmp/install-moon.sh 1.0.0-rc3+59b6157b9
 export PATH="$HOME/.moon/bin:$PATH"
 # 在本项目源码根目录验证
 python tools/check_toolchain.py
@@ -32,12 +41,12 @@ python tools/check_toolchain.py
 
 核心库和四个示例支持 wasm-gc、wasm、JS、native，批处理 stdin/文件适配器需要 Node.js 22+。Python/R 只用于独立开发验证。
 
-本源码的目标版本为 `0.2.4`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
+本源码的目标版本为 `0.2.5`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
 
 ```sh
 moon new synthesis-consumer --user example
 cd synthesis-consumer
-moon add 2200732518gjy/moonsynthesis@0.2.4
+moon add 2200732518gjy/moonsynthesis@0.2.5
 ```
 
 此处样例仅在测试中调用依赖，在消费包的 `moon.pkg` 中加入测试专用导入：
@@ -82,7 +91,7 @@ test "study-level moderator model" {
 git clone https://github.com/2200732518gjy/moonsynthesis.git
 cd moonsynthesis
 # 仅在对应 tag 发布后执行；若已有本地候选源码，从下面的 moon run 开始
-git checkout v0.2.4
+git checkout v0.2.5
 moon run examples/quickstart --target wasm-gc
 moon run examples/sensitivity --target wasm-gc
 moon run examples/binary --target wasm-gc
@@ -106,7 +115,7 @@ node tools/synthesis.mjs examples/request.json
 | `mean_difference` / `hedges_g` | 独立连续两组；Hedges J=1-3/(4df-1)，方差 N/(nt·nc)+g²/[2(N-3.94)] |
 | `log_odds_ratio` / `log_risk_ratio` | 独立二分类两组；默认零单元报错，显式 `correction=HalfIfZero` 才加半 |
 | `leave_one_out` / `cumulative` | 每个子集都重新拟合 tau²；累积顺序就是输入顺序，不自动按日期排序 |
-| `subgroups` | 每组重新拟合；组间 Q 使用固定权重 Q 总和减组内 Q，不输出交互 p 值 |
+| `subgroups` | 每组重新拟合；组间 Q 直接计算各组固定效应均值的逆方差加权离差平方和，不输出交互 p 值 |
 | `summarize_studies` | 研究正态区间、归一化权重、按 sqrt(v+tau²) 标准化的描述性残差 |
 | `render_csv` / `render_forest` | CSV 固定十列，SVG 使用输入的加性效应尺度 |
 | `exponentiate_interval` | 调用者显式把 log 尺度区间转为比值，拒绝溢出/下溢 |
@@ -154,7 +163,7 @@ JSON v2 与 v1 并存，v2 只支持 REML 回归，默认保守 modified-HK；�
 
 最多 8 个数值协变量、始终有截距，共 p=1+协变量数；要求 k>p、设计满秩。
 QR 二次正交化和中心/尺度变换避免直接解正规方程；常量、秩亏和数值近共线设计报错。
-REML 从非负边界括定常规得分根后进行有界二分，迭代失败明确报错；不声称一般病态似然的全局最优保证。
+REML 从零开始按对数网格粗搜，利用曲率界细分可能隐藏变号的区间，二分求根并比较受限似然，迭代失败明确报错；不声称一般病态似然的全局最优保证。
 Normal 使用 z，ModifiedHK 的协方差倍率为 max(1,Q/(k-p))，使用 t(k-p)，不是未经修正的 HKSJ。
 预测均值使用 x'β 和 x'Cov(β)x；新真实效应预测加 tau²，以 t(k-p-1) 近似，k-p<=1 时不返回预测区间。
 这不是个体结局预测，也不包含对 tau² 估计误差的完整建模；外推和研究层相关不证明个体因果关系。
@@ -170,7 +179,7 @@ Normal 使用 z，ModifiedHK 的协方差倍率为 max(1,Q/(k-p))，使用 t(k-p
 - alpha 在 [0.0001,0.5]，效应有限、方差有限且正。正态分位数在 [0,4] 以正项级数求中心概率并二分反解；Student t 使用 Lanczos、正则 beta 连分式与二分。差分检查容差写在验证脚本中，不是任意极端输入的精度保证。
 - 使用缩放权重减少 1/v 溢出，但极端动态范围、中间量溢出、合并方差下溢和无法表示的区间都会报错；不承诺处理所有有限 Double 的组合。
 - 请求最大 1048576 个 UTF-16 单元、嵌套深度 16，重复 JSON 键拒绝；Node 入口更严格限制为 1048576 字节并要求有效 UTF-8。
-- CSV 使用 CRLF、全字段引号及双引号转义；危险文本前缀加单引号，因此不是标签的无损存档。SVG 只含静态图形和转义文本，禁用 XML 非法控制字符；很长标签显示序号，完整值保留在 title。长图不分页。
+- CSV 使用 CRLF、全字段引号及双引号转义；危险文本前缀和原有首位单引号前均再加一个单引号，避免标签碰撞；原始标识请读取 JSON。SVG 只含静态图形和转义文本，禁用 XML 非法控制字符；研究行统一加序号，超过 24 个 UTF-16 单元的标签显示为 Study 加序号，完整值保留在 title。长图不分页。
 - 不支持相关研究、多结局/网络 Meta、出版偏倚诊断、个体层因果推断、序贯检验或研究检索；不输出医疗、政策或业务决策建议。
 
 ## 检查与独立验证

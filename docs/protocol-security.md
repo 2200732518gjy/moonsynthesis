@@ -6,9 +6,9 @@
 
 Node 入口有界地读最多 1 MiB，不执行请求内命令、不选择输出路径、不发网络请求。文件入口不能替调用者授权本地路径；它只是用户显式指定文件。stdin 长时间不结束时等待 EOF，外围服务需要自行设置超时、并发与文件权限。仅限制大小不等于服务端完整拒绝服务防护。
 
-CSV 列顺序：type,id,group,effect,variance,lower,upper,weight,q,tau2。study 行 variance 为采样方差，q 为该研究残差贡献；pooled 行 variance 为已选推断的标准误平方，q 为残差总和；weight 列为比例，pooled 为 1。危险文本加单引号，CSV 用于展示，原始标签请使用 JSON。电子表格的行为并无统一保证，导入时仍应按文本处理标签列。
+CSV 列顺序：type,id,group,effect,variance,lower,upper,weight,q,tau2。study 行 variance 为采样方差，q 为该研究残差贡献；pooled 行 variance 为已选推断的标准误平方，q 为残差总和；weight 列为比例，pooled 为 1。危险文本或已有首位单引号的文本加单引号，CSV 用于展示，原始标签请使用 JSON。电子表格的行为并无统一保证，导入时仍应按文本处理标签列。
 
-SVG 的横轴始终是输入效应的加性尺度，包括 log 比值。输出使用数字生成坐标、内部固定颜色、XML 转义文本，无 script、foreignObject、URL 或事件属性。非法 XML 控制字符失败；标题最多 256 单元。SVG 没有外部资源依赖。森林图表达估计与区间，不自动选择研究或判定离群研究。
+森林图每行加序号，长标识缩略后仍在 title 中保留原文。SVG 的横轴始终是输入效应的加性尺度，包括 log 比值。输出使用数字生成坐标、内部固定颜色、XML 转义文本，无 script、foreignObject、URL 或事件属性。非法 XML 控制字符失败；标题最多 256 单元。SVG 没有外部资源依赖。森林图表达估计与区间，不自动选择研究或判定离群研究。
 
 
 ## v2 研究层回归

@@ -33,6 +33,28 @@ parsed = list(csv.reader(io.StringIO(hostile['csv'], newline='')))
 assert parsed[1][1] == "'"+request['studies'][0]['id']
 ET.fromstring(hostile['svg'])
 assert '<script>' not in hostile['svg']
+# A real apostrophe and an SVG fallback label must not collide with user IDs.
+ids = ["=lab", "'=lab", "Study 4", "long label exceeding 24 characters"]
+for study, label in zip(request['studies'], ids, strict=True):
+    study['id'] = label
+export = json.loads(invoke(json.dumps(request).encode()).stdout)['results']
+assert [s['id'] for s in export['studies']] == ids
+cells = list(csv.reader(io.StringIO(export['csv'], newline='')))
+assert [row[1] for row in cells[1:-1]] == ["'=lab", "''=lab", *ids[2:]]
+ns = '{http://www.w3.org/2000/svg}'
+groups = ET.fromstring(export['svg']).findall(ns+'g')
+assert [g.find(ns+'text').text for g in groups] == [
+    '1. =lab', "2. '=lab", '3. Study 4', '4. Study 4']
+assert groups[-1].find(ns+'title').text.startswith(ids[-1]+' / ')
+# XML end-of-line normalization must not alias distinct accepted identifiers.
+labels = ['long-observation-reference-a'+sep+'b' for sep in ('\r','\n','\r\n','\t&#13; <&> 💎')]
+for study, label in zip(request['studies'], labels, strict=True):
+    study.update(id=label, group='G\r\nQ & &#13;')
+request['outputs'] = ['svg', 'studies']
+roundtrip = json.loads(invoke(json.dumps(request).encode()).stdout)['results']
+titles = ET.fromstring(roundtrip['svg']).findall(ns+'g/'+ns+'title')
+assert [t.text for t in titles] == [s['id']+' / '+s['group'] for s in request['studies']]
+assert [s['id'] for s in roundtrip['studies']] == labels
 for bad in [b'{}', b'[]', b'{"version":1,"version":1}', b'NaN', b'{"version":1e999}']:
     p = invoke(bad)
     assert p.returncode == 0 and json.loads(p.stdout)['ok'] is False

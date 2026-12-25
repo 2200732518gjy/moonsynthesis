@@ -35,6 +35,7 @@ pub struct Regression {
   priv effect_origin : Double
   priv effect_scale : Double
   priv prediction_beta : Array[Double]
+  priv prediction_adjustment : Array[Double]
   priv prediction_inverse : Array[Array[Double]]
   priv prediction_factor : Double
 }
@@ -75,6 +76,33 @@ pub fn Regression::coefficients(self : Regression) -> Array[Coefficient] {
 ///|
 pub fn Regression::residual_df(self : Regression) -> Int32 {
   self.residual_df
+}
+
+///|
+/// Standardize once with an order-independent effect origin. The variance
+/// estimator is also usable when an absolute confidence interval would round away.
+fn scaled_effects(
+  studies : Array[Study],
+) -> (Double, Double, Array[Double], Array[Double]) raise SynthesisError {
+  let k = studies.length()
+  let mut vscale = studies[0].variance
+  for s in studies {
+    vscale = vscale.min(s.variance)
+  }
+  let origin = effect_origin(studies, studies.map(s => vscale / s.variance))
+  // Scale by a power of two: dividing by sqrt(min variance) directly
+  // can discard the difference of two representable effects before QR.
+  // Round down so every scaled variance is >= 1, as the REML bound needs.
+  let unit = (vscale.sqrt().reinterpret_as_uint64() & 0x7ff0000000000000UL).reinterpret_as_double()
+  let yscale = if unit * unit > vscale { unit / 2.0 } else { unit }
+  vscale = yscale * yscale
+  let y = Array::makei(k, i => (studies[i].effect - origin) / yscale)
+  let v = Array::makei(k, i => studies[i].variance / vscale)
+  for i in 0..<k {
+    require_finite(y[i], "scaled effect")
+    require_finite(v[i], "scaled variance")
+  }
+  (vscale, origin, y, v)
 }
 
 ///|
@@ -143,26 +171,27 @@ pub fn meta_regression(
       }
     })
   })
-  let mut vscale = studies[0].variance
-  for s in studies {
-    vscale = vscale.min(s.variance)
-  }
+  let (vscale, origin, y, v) = scaled_effects(studies)
   let yscale = vscale.sqrt()
-  let origin = studies[0].effect
-  let y = Array::makei(k, i => (studies[i].effect - origin) / yscale)
-  let v = Array::makei(k, i => studies[i].variance / vscale)
-  for i in 0..<k {
-    require_finite(y[i], "scaled effect")
-    require_finite(v[i], "scaled variance")
+  let residual_heterogeneity_q = if m == 0 {
+    fixed(studies).residual_q
+  } else {
+    weighted_qr(x, y, v, 0.0).residual_q
   }
-  let residual_heterogeneity_q = weighted_qr(x, y, v, 0.0).residual_q
   let (tau, fit, iterations) = solve_reml(x, y, v)
   let tau2 = tau * vscale
   require_finite(tau2, "REML tau2")
+  // With only an intercept, pooling and regression are the same model.
+  // Reuse the compensated weights in original units, including for HK.
+  let pooled = if m == 0 { Some(pool_at(studies, tau2)) } else { None }
+  let residual_q = match pooled {
+    Some(pool) => pool.residual_q
+    None => fit.residual_q
+  }
   let df = k - p
   let factor = match inference {
     Normal => 1.0
-    ModifiedHK => (fit.residual_q / df.to_double()).max(1.0)
+    ModifiedHK => (residual_q / df.to_double()).max(1.0)
   }
   let critical = match inference {
     Normal => normal_critical(alpha)
@@ -181,30 +210,41 @@ pub fn meta_regression(
   // when the moderators are correlated, even before prediction is requested.
   let coefficient_root = Array::makei(p, _ => zeros(p))
   let covariance = Array::makei(p, _ => zeros(p))
-  for j in 0..<p {
-    for h in 0..<p {
-      estimates[j] = estimates[j] + transform[j][h] * fit.beta[h]
-      for l in 0..<p {
-        coefficient_root[j][h] = coefficient_root[j][h] +
-          transform[j][l] * fit.inverse[l][h]
-      }
-      coefficient_root[j][h] = coefficient_root[j][h] * factor.sqrt()
-      require_finite(coefficient_root[j][h], "coefficient covariance factor")
-    }
-    if j == 0 {
-      estimates[j] = estimates[j] + origin
-    }
-    require_finite(estimates[j], "coefficient estimate")
-  }
-  for j in 0..<p {
-    for l in 0..<(j + 1) {
-      let mut value = 0.0
+  if pooled is Some(pool) {
+    estimates[0] = pool.estimate
+    covariance[0][0] = pool.variance * factor
+    require_finite(covariance[0][0], "coefficient covariance")
+  } else {
+    for j in 0..<p {
+      estimates[j] = fitted_sum(
+        transform[j],
+        fit.beta,
+        fit.adjustment,
+        if j == 0 {
+          origin
+        } else {
+          0.0
+        },
+      )
       for h in 0..<p {
-        value = value + coefficient_root[j][h] * coefficient_root[l][h]
+        coefficient_root[j][h] = accurate_sum(
+            Array::makei(p, l => transform[j][l] * fit.inverse[l][h]),
+          ) *
+          factor.sqrt()
+        require_finite(coefficient_root[j][h], "coefficient covariance factor")
       }
-      require_finite(value, "coefficient covariance")
-      covariance[j][l] = value
-      covariance[l][j] = value
+      require_finite(estimates[j], "coefficient estimate")
+    }
+    for j in 0..<p {
+      for l in 0..<(j + 1) {
+        let mut value = 0.0
+        for h in 0..<p {
+          value = value + coefficient_root[j][h] * coefficient_root[l][h]
+        }
+        require_finite(value, "coefficient covariance")
+        covariance[j][l] = value
+        covariance[l][j] = value
+      }
     }
   }
   let coefficients : Array[Coefficient] = []
@@ -229,7 +269,7 @@ pub fn meta_regression(
     count: k,
     residual_df: df,
     tau2,
-    residual_q: fit.residual_q,
+    residual_q,
     residual_heterogeneity_q,
     iterations,
     inference,
@@ -243,6 +283,7 @@ pub fn meta_regression(
     effect_origin: origin,
     effect_scale: yscale,
     prediction_beta: fit.beta,
+    prediction_adjustment: fit.adjustment,
     prediction_inverse: fit.inverse,
     prediction_factor: factor,
   }
@@ -275,44 +316,12 @@ pub fn Regression::predict(
   for a in moderators {
     require_finite(a, "prediction moderator")
   }
-  // Never evaluate x' Cov(raw beta) x in original coordinates: large
-  // moderator origins turn a small positive variance into subtraction of
-  // enormous rounded terms. Retain the fitted QR coordinates for BOTH mean
-  // and uncertainty. Cov(beta_scaled) = R^-1 R^-T, so variance is a sum of
-  // squares, not a potentially negative quadratic-form cancellation.
-  let x = Array::makei(p, j => {
-    if j == 0 {
-      1.0
-    } else {
-      (moderators[j - 1] - self.prediction_center[j - 1]) /
-      self.prediction_scale[j - 1]
-    }
-  })
-  let mut scaled_mean = 0.0
-  let components = zeros(p)
-  let mut largest = 0.0
-  for j in 0..<p {
-    require_finite(x[j], "scaled prediction moderator")
-    scaled_mean = scaled_mean + x[j] * self.prediction_beta[j]
-    for l in 0..<p {
-      components[l] = components[l] + x[j] * self.prediction_inverse[j][l]
-    }
+  let (estimate, standard_error) = if p == 1 {
+    let intercept = self.fitted_coefficients[0]
+    (intercept.estimate, intercept.standard_error)
+  } else {
+    self.prediction_moments(moderators)
   }
-  for a in components {
-    require_finite(a, "prediction QR projection")
-    largest = largest.max(a.abs())
-  }
-  if largest <= 0.0 {
-    raise Invalid("prediction mean variance underflow")
-  }
-  let mut sum_squares = 0.0
-  for a in components {
-    let scaled = a / largest
-    sum_squares = sum_squares + scaled * scaled
-  }
-  let estimate = self.effect_origin + self.effect_scale * scaled_mean
-  let standard_error = self.effect_scale *
-    (largest * (sum_squares * self.prediction_factor).sqrt())
   let variance = standard_error * standard_error
   require_finite(estimate, "predicted mean")
   require_finite(variance, "prediction mean variance")
@@ -339,15 +348,64 @@ pub fn Regression::predict(
 }
 
 ///|
+fn Regression::prediction_moments(
+  self : Regression,
+  moderators : Array[Double],
+) -> (Double, Double) raise SynthesisError {
+  let p = self.fitted_coefficients.length()
+  // Never evaluate x' Cov(raw beta) x in original coordinates: large
+  // moderator origins turn a small positive variance into subtraction of
+  // enormous rounded terms. Retain the fitted QR coordinates for BOTH mean
+  // and uncertainty. Cov(beta_scaled) = R^-1 R^-T, so variance is a sum of
+  // squares, not a potentially negative quadratic-form cancellation.
+  let x = Array::makei(p, j => {
+    if j == 0 {
+      1.0
+    } else {
+      (moderators[j - 1] - self.prediction_center[j - 1]) /
+      self.prediction_scale[j - 1]
+    }
+  })
+  for a in x {
+    require_finite(a, "scaled prediction moderator")
+  }
+  let scaled_mean = fitted_sum(
+    x,
+    self.prediction_beta,
+    self.prediction_adjustment,
+    0.0,
+  )
+  let components = Array::makei(p, l => {
+    accurate_sum(Array::makei(p, j => x[j] * self.prediction_inverse[j][l]))
+  })
+  let mut largest = 0.0
+  for a in components {
+    require_finite(a, "prediction QR projection")
+    largest = largest.max(a.abs())
+  }
+  if largest <= 0.0 {
+    raise Invalid("prediction mean variance underflow")
+  }
+  let mut sum_squares = 0.0
+  for a in components {
+    let scaled = a / largest
+    sum_squares = sum_squares + scaled * scaled
+  }
+  let estimate = self.effect_origin + self.effect_scale * scaled_mean
+  let standard_error = self.effect_scale *
+    (largest * (sum_squares * self.prediction_factor).sqrt())
+  (estimate, standard_error)
+}
+
+///|
 /// Intercept-only REML uses exactly the regression variance-component engine.
 pub fn tau_reml(studies : Array[Study]) -> Double raise SynthesisError {
-  let fit = meta_regression(
-    studies,
-    Array::makei(studies.length(), _ => []),
-    [],
-    inference=Normal,
-  )
-  fit.tau2
+  validate_studies(studies, 2)
+  let (vscale, _, y, v) = scaled_effects(studies)
+  let (tau, _, _) = solve_reml(Array::makei(studies.length(), _ => [1.0]), y, v)
+  let tau2 = tau * vscale
+  require_finite(tau2, "REML tau2")
+  tau2
 }
 
 ///|

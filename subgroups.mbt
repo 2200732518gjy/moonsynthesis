@@ -52,6 +52,10 @@ pub fn subgroups(
     raise Invalid("subgroup comparison requires at least two groups")
   }
   let groups : Array[Subgroup] = []
+  // Evaluate the weighted dispersion of group means directly: Q_total and
+  // Q_within can round to the same double even with a nonzero group effect.
+  let (_, origin, _) = pooled_centered(studies, 0.0)
+  let centers : Array[Study] = []
   let mut within_q = 0.0
   for label in labels {
     let members : Array[Study] = []
@@ -61,12 +65,15 @@ pub fn subgroups(
       }
     }
     validate_studies(members, 2)
-    within_q = within_q + fixed(members).residual_q
+    let (fit, base, offset) = pooled_centered(members, 0.0)
+    centers.push(study(label, base - origin + offset, fit.variance))
+    within_q = within_q + fit.residual_q
     groups.push({
       label,
       analysis: analyze(members, model~, inference~, alpha~),
     })
   }
-  let between_q = (fixed(studies).residual_q - within_q).max(0.0)
+  require_finite(within_q, "within-group Q")
+  let between_q = fixed(centers).residual_q
   { groups, between_q, between_df: labels.length() - 1, within_q, }
 }

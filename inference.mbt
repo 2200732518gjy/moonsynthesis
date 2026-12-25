@@ -72,6 +72,9 @@ fn centered_interval(
   if radius < 0.0 {
     raise Invalid("negative interval radius")
   }
+  if radius > 0.0 && (lower >= center || upper <= center) {
+    raise Invalid("interval radius is not representable at this center")
+  }
   { lower, upper, }
 }
 

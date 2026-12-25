@@ -2,14 +2,81 @@
 /// A weighted fit in dimensionless variance/effect and centered design units.
 priv struct QrFit {
   beta : Array[Double]
+  adjustment : Array[Double]
   inverse : Array[Array[Double]]
   residual_q : Double
+  trace : Double
   score : Double
+  objective : Double
 }
 
 ///|
 fn zeros(n : Int32) -> Array[Double] {
   Array::make(n, 0.0)
+}
+
+///|
+/// Reuse the same factors for the initial fit and for a residual correction.
+fn qr_coefficients(
+  q : Array[Array[Double]],
+  r : Array[Array[Double]],
+  weights : Array[Double],
+  y : Array[Double],
+) -> Array[Double] raise SynthesisError {
+  let p = q.length()
+  let k = y.length()
+  let beta = zeros(p)
+  for j in 0..<p {
+    // Summing rounded products accurately is not enough: their individual
+    // errors can be larger than the entire projection of opposite effects.
+    let terms : Array[Double] = []
+    for i in 0..<k {
+      let a = q[j][i] * weights[i].sqrt()
+      let term = a * y[i]
+      terms.push(term)
+      terms.push(product_tail(a, y[i], term))
+    }
+    beta[j] = accurate_sum(terms)
+  }
+  for rev in 0..<p {
+    let j = p - 1 - rev
+    beta[j] = accurate_sum(
+        Array::makei(p - j, l => {
+          if l == 0 {
+            beta[j]
+          } else {
+            -r[j][j + l] * beta[j + l]
+          }
+        }),
+      ) /
+      r[j][j]
+    require_finite(beta[j], "regression coefficient")
+  }
+  beta
+}
+
+///|
+/// Sum the offset, products and correction together, not two rounded means.
+/// The correction may be smaller than one ulp of an individual coefficient.
+fn fitted_sum(
+  row : Array[Double],
+  beta : Array[Double],
+  adjustment : Array[Double],
+  offset : Double,
+) -> Double {
+  let terms = [offset]
+  for j in 0..<beta.length() {
+    let a = row[j]
+    let term = a * beta[j]
+    terms.push(term)
+    if a != 0.0 && a.abs() != 1.0 {
+      terms.push(product_tail(a, beta[j], term))
+    }
+    if adjustment.length() != 0 {
+      terms.push(a * adjustment[j])
+    }
+  }
+  accurate_sum(terms)
 }
 
 ///|
@@ -24,6 +91,7 @@ fn weighted_qr(
   let k = y.length()
   let p = x[0].length()
   let q : Array[Array[Double]] = []
+  let norms = zeros(p)
   let r = Array::makei(p, _ => zeros(p))
   let weights = Array::makei(k, i => 1.0 / (v[i] + tau))
   for j in 0..<p {
@@ -32,12 +100,10 @@ fn weighted_qr(
     for a in col {
       original = original + a * a
     }
+    norms[j] = original.sqrt()
     for _pass in 0..<2 {
       for l in 0..<j {
-        let mut dot = 0.0
-        for i in 0..<k {
-          dot = dot + q[l][i] * col[i]
-        }
+        let dot = accurate_sum(Array::makei(k, i => q[l][i] * col[i]))
         r[l][j] = r[l][j] + dot
         for i in 0..<k {
           col[i] = col[i] - dot * q[l][i]
@@ -50,7 +116,7 @@ fn weighted_qr(
     }
     norm = norm.sqrt()
     require_finite(norm, "weighted design norm")
-    if norm <= 1.0e-10 * original.sqrt() || norm <= 0.0 {
+    if norm <= 1.0e-10 * norms[j] || norm <= 0.0 {
       raise Invalid("rank deficient or ill-conditioned moderator design")
     }
     r[j][j] = norm
@@ -59,20 +125,7 @@ fn weighted_qr(
     }
     q.push(col)
   }
-  let beta = zeros(p)
-  for j in 0..<p {
-    for i in 0..<k {
-      beta[j] = beta[j] + q[j][i] * weights[i].sqrt() * y[i]
-    }
-  }
-  for rev in 0..<p {
-    let j = p - 1 - rev
-    for l in (j + 1)..<p {
-      beta[j] = beta[j] - r[j][l] * beta[l]
-    }
-    beta[j] = beta[j] / r[j][j]
-    require_finite(beta[j], "regression coefficient")
-  }
+  let beta = qr_coefficients(q, r, weights, y)
   // Triangular solves yield R^-1, and hence (X'WX)^-1 = R^-1 R^-T.
   let inverse = Array::makei(p, _ => zeros(p))
   for col in 0..<p {
@@ -85,63 +138,187 @@ fn weighted_qr(
       inverse[j][col] = a / r[j][j]
     }
   }
+  // Frobenius condition of the column-normalized weighted design. Unlike
+  // individual QR pivots this also catches dependencies spread over columns.
+  let mut inverse_norm_sq = 0.0
+  for j in 0..<p {
+    for a in inverse[j] {
+      let z = norms[j] * a
+      inverse_norm_sq = inverse_norm_sq + z * z
+    }
+  }
+  require_finite(inverse_norm_sq, "weighted design conditioning")
+  if inverse_norm_sq * p.to_double() >= 1.0e20 {
+    raise Invalid("rank deficient or ill-conditioned moderator design")
+  }
+  let residuals = Array::makei(k, i => -fitted_sum(x[i], beta, [], -y[i]))
+  let mut peak = 0.0
+  let mut error = 0.0
+  for i in 0..<k {
+    peak = peak.max(y[i].abs())
+    error = error.max(residuals[i].abs())
+  }
+  // When a nearly exact fit loses six or more digits to subtraction,
+  // project its small residual once. Keep that update separate even if it
+  // would round away when added to a large slope. Avoid projecting ordinary
+  // noisy residuals, whose rounding can exceed the signal of a small mean.
+  let adjustment = if p > 1 && error > 0.0 && error <= 1.0e-6 * peak {
+    qr_coefficients(q, r, weights, residuals)
+  } else {
+    []
+  }
   let mut residual_q = 0.0
   let mut score = 0.0
+  let mut trace = 0.0
   for i in 0..<k {
-    let mut residual = y[i]
+    let residual = if adjustment.length() == 0 {
+      residuals[i]
+    } else {
+      -fitted_sum(x[i], beta, adjustment, -y[i])
+    }
     let mut leverage = 0.0
     for j in 0..<p {
-      residual = residual - x[i][j] * beta[j]
       leverage = leverage + q[j][i] * q[j][i]
     }
     residual_q = residual_q + weights[i] * residual * residual
+    trace = trace + weights[i] * (1.0 - leverage).max(0.0)
     // 2*d log L_REML / d tau = y'P^2 y - tr(P).
     score = score +
       weights[i] * (weights[i] * residual * residual - (1.0 - leverage))
   }
   require_finite(residual_q, "regression residual Q")
   require_finite(score, "REML score")
-  { beta, inverse, residual_q, score, }
+  // Minus twice restricted log-likelihood up to constants independent of tau.
+  let mut objective = residual_q
+  for a in v {
+    objective = objective + @math.ln(a + tau)
+  }
+  for j in 0..<p {
+    objective = objective + 2.0 * @math.ln(r[j][j])
+  }
+  require_finite(objective, "restricted likelihood")
+  { beta, adjustment, inverse, residual_q, trace, score, objective, }
 }
 
 ///|
-/// Bracket a regular REML score root from the variance-component boundary,
-/// then bisect. Nonconvergence is an error, not a silently accepted estimate.
+/// In orthogonal residual contrasts S = A-B, with A=sum z²/(lambda+t)²
+/// and B=sum 1/(lambda+t). All lambda >= 1 after scaling. Throughout a
+/// bracket, -2 B rho² <= S'' <= 6 A rho² at left-hand A,B, where
+/// rho=min(B,1/(1+t)) bounds the largest eigenvalue of P. Bound the
+/// interpolation error by max curvature * width² / 8 and the deviation
+/// from the secant slope by max curvature * width / 2. Split unless we
+/// can exclude a hidden crossing, or reach floating-point resolution.
+fn needs_subdivision(
+  t : Double,
+  lo : QrFit,
+  width : Double,
+  hi : QrFit,
+) -> Bool {
+  let b = lo.trace
+  let a = (lo.score + b).max(0.0)
+  let h = width * b.min(1.0 / (1.0 + t))
+  let h2 = h * h
+  if h2 <= 1.0e-15 || (hi.score - lo.score).abs() > (3.0 * a).max(b) * h2 {
+    return false
+  }
+  lo.score.max(hi.score) + 0.25 * b * h2 > 0.0 &&
+  lo.score.min(hi.score) - 0.75 * a * h2 <= 0.0
+}
+
+///|
+/// Compare the boundary with interior maxima, refining ambiguous brackets.
+/// Stop once Q <= 1: y'P²y <= tr(P) Q and Q is nonincreasing thereafter.
 fn solve_reml(
   x : Array[Array[Double]],
   y : Array[Double],
   v : Array[Double],
 ) -> (Double, QrFit, Int32) raise SynthesisError {
-  let at_zero = weighted_qr(x, y, v, 0.0)
-  if at_zero.score <= 0.0 {
-    return (0.0, at_zero, 0)
-  }
-  let mut high = 1.0
-  let mut upper = weighted_qr(x, y, v, high)
-  let mut iterations = 1
-  while upper.score > 0.0 {
-    if iterations >= 1024 {
-      raise Invalid("REML failed to bracket variance component")
+  let mut previous = weighted_qr(x, y, v, 0.0)
+  // Equal variances give the closed-form residual mean square minus v.
+  // Avoid comparing nearly equal objective values for roots close to zero.
+  if v.all(a => a == v[0]) {
+    let df = (y.length() - x[0].length()).to_double()
+    let root = v[0] * (previous.residual_q / df - 1.0)
+    if root <= 0.0 {
+      return (0.0, previous, 0)
     }
-    high = high * 2.0
-    require_finite(high, "REML bracket")
-    upper = weighted_qr(x, y, v, high)
+    require_finite(root, "REML variance")
+    // A common weight multiplier leaves beta unchanged. Refitting can
+    // perturb huge, cancelling coefficients by an entire small residual.
+    let ratio = previous.residual_q / df
+    let scale = ratio.sqrt()
+    let fit : QrFit = {
+      beta: previous.beta,
+      adjustment: previous.adjustment,
+      inverse: previous.inverse.map(row => row.map(a => a * scale)),
+      residual_q: df,
+      score: 0.0,
+      trace: df / (v[0] + root),
+      objective: previous.objective -
+      previous.residual_q +
+      df * (1.0 + @math.ln(ratio)),
+    }
+    return (root, fit, 1)
+  }
+  let boundary_excluded = previous.score > 0.0
+  let mut best = previous
+  let mut tau = 0.0
+  let mut left = 0.0
+  let mut iterations = 0
+  while previous.residual_q > 1.0 {
+    if iterations >= 8192 {
+      raise Invalid("REML search failed to converge")
+    }
+    let right = left + 0.25 * (1.0 + left)
+    require_finite(right, "REML bracket")
+    let current = weighted_qr(x, y, v, right)
     iterations = iterations + 1
-  }
-  let mut low = 0.0
-  for _ in 0..<180 {
-    let middle = low + (high - low) / 2.0
-    let current = weighted_qr(x, y, v, middle)
-    iterations = iterations + 1
-    if current.score > 0.0 {
-      low = middle
-    } else {
-      high = middle
+    let pending = [(left, previous, right, current)]
+    while pending.length() > 0 {
+      let (a, start, b, end) = pending.pop().unwrap()
+      if iterations >= 8192 {
+        raise Invalid("REML search failed to converge")
+      }
+      if needs_subdivision(a, start, b - a, end) {
+        let mid = a + (b - a) / 2.0
+        let fit = weighted_qr(x, y, v, mid)
+        iterations = iterations + 1
+        pending.push((mid, fit, b, end))
+        pending.push((a, start, mid, fit))
+        continue
+      }
+      if start.score <= 0.0 || end.score > 0.0 {
+        continue
+      }
+      let mut lo = a
+      let mut hi = b
+      while hi - lo > 1.0e-13 * (1.0 + lo) {
+        if iterations >= 8191 {
+          raise Invalid("REML search failed to converge")
+        }
+        let mid = lo + (hi - lo) / 2.0
+        let fit = weighted_qr(x, y, v, mid)
+        iterations = iterations + 1
+        if fit.score > 0.0 {
+          lo = mid
+        } else {
+          hi = mid
+        }
+      }
+      let root = lo + (hi - lo) / 2.0
+      let fit = weighted_qr(x, y, v, root)
+      iterations = iterations + 1
+      // A positive score at zero rules out the boundary even when the
+      // objective gain is smaller than a single rounding unit.
+      // Inside the bisection tolerance the sign may only be QR roundoff.
+      if root > 1.0e-13 &&
+        ((tau == 0.0 && boundary_excluded) || fit.objective < best.objective) {
+        best = fit
+        tau = root
+      }
     }
-    if high - low <= 1.0e-12 * (1.0 + middle) {
-      let tau = low + (high - low) / 2.0
-      return (tau, weighted_qr(x, y, v, tau), iterations)
-    }
+    previous = current
+    left = right
   }
-  raise Invalid("REML failed to converge")
+  (tau, best, if tau == 0.0 { 0 } else { iterations })
 }

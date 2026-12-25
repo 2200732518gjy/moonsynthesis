@@ -8,6 +8,8 @@ fn xml_text(value : String) -> String raise SynthesisError {
       raise Invalid("label contains XML-forbidden character")
     }
     match c {
+      // XML parsers normalize literal CR and CRLF before expanding references.
+      '\r' => output.write_string("&#13;")
       '&' => output.write_string("&amp;")
       '<' => output.write_string("&lt;")
       '>' => output.write_string("&gt;")
@@ -146,7 +148,7 @@ pub fn render_forest(
     } else {
       "Study " + (i + 1).to_string()
     }
-    svg_label(output, label, 16.0, y + 4.0)
+    svg_label(output, (i + 1).to_string() + ". " + label, 16.0, y + 4.0)
     let x1 = forest_coordinate(row.confidence.lower, lower, span)
     let x2 = forest_coordinate(row.confidence.upper, lower, span)
     let x = forest_coordinate(row.effect, lower, span)

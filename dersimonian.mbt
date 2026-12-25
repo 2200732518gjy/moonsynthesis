@@ -11,17 +11,21 @@ pub fn tau_dl(studies : Array[Study]) -> Double raise SynthesisError {
     scale = scale.min(s.variance)
   }
   let mut sum = 0.0
-  let mut squares = 0.0
+  // sum^2 - sum(w^2) = 2 sum_{i<j} w_i w_j, without cancellation.
+  let mut pairs = 0.0
   for s in studies {
     let w = scale / s.variance
+    pairs = pairs + sum * w
     sum = sum + w
-    squares = squares + w * w
   }
-  let denominator = sum - squares / sum
+  let denominator = 2.0 * pairs / sum
   if denominator <= 0.0 {
     raise Invalid("effective study weights degenerate")
   }
-  let tau = excess / denominator * scale
+  let tau = excess * (scale / denominator)
+  if tau <= 0.0 {
+    raise Invalid("DL variance underflow")
+  }
   require_finite(tau, "DL tau2")
   tau
 }

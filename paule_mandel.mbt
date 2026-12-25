@@ -9,29 +9,31 @@ pub fn tau_pm(studies : Array[Study]) -> Double raise SynthesisError {
   }
   let mut high = studies[0].variance
   for s in studies {
-    high = high.max(s.variance)
+    high = high.min(s.variance)
   }
-  high = high.max(tau_dl(studies))
+  // A huge variance on one uninformative study must not set root resolution.
+  let mut low = 0.0
   let mut bracketed = false
-  for _ in 0..<1024 {
-    if pool_at(studies, high).residual_q <= target {
+  for _ in 0..<2100 {
+    let (fit, _, _) = pooled_centered(studies, high)
+    if fit.residual_q <= target {
       bracketed = true
       break
     }
+    low = high
     high = high * 2.0
     require_finite(high, "PM bracket")
   }
   if !bracketed {
     raise Invalid("PM root could not be bracketed")
   }
-  let mut low = 0.0
   for _ in 0..<160 {
     let mid = low + (high - low) / 2.0
     if mid == low || mid == high {
       break
     }
-    let q = pool_at(studies, mid).residual_q
-    if q > target {
+    let (fit, _, _) = pooled_centered(studies, mid)
+    if fit.residual_q > target {
       low = mid
     } else {
       high = mid
@@ -39,6 +41,10 @@ pub fn tau_pm(studies : Array[Study]) -> Double raise SynthesisError {
   }
   let tau = low + (high - low) / 2.0
   require_finite(tau, "PM tau2")
+  let (solution, _, _) = pooled_centered(studies, tau)
+  if tau <= 0.0 || (solution.residual_q - target).abs() > 1.0e-10 * target {
+    raise Invalid("PM root failed the residual check")
+  }
   tau
 }
 
