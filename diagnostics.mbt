@@ -34,6 +34,9 @@ pub fn summarize_studies(
     let s = studies[i]
     let residual = (s.effect - origin - offset) /
       (s.variance + analysis.pool.tau2).sqrt()
+    if residual * residual == 0.0 && s.effect - origin - offset != 0.0 {
+      raise Invalid("study Q contribution underflow")
+    }
     output.push({
       id: s.id,
       group: s.group,

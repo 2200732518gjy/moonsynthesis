@@ -13,18 +13,29 @@ pub fn hedges_g(
   let nt = treatment.n.to_double()
   let nc = control.n.to_double()
   let df = nt + nc - 2.0
-  let pooled = (
-      (nt - 1.0) * treatment.sd * treatment.sd +
-      (nc - 1.0) * control.sd * control.sd
-    ) /
-    df
-  require_finite(pooled, "pooled SD squared")
-  if pooled <= 0.0 {
+  // Work in units of the larger SD. Squaring an SD in physical units
+  // can overflow or round to a subnormal even for a unit contrast.
+  let scale = treatment.sd.max(control.sd)
+  if scale <= 0.0 {
     raise Invalid("standardized difference requires positive pooled SD")
   }
+  let a = treatment.sd / scale
+  let b = control.sd / scale
+  let pooled = (((nt - 1.0) * a * a + (nc - 1.0) * b * b) / df).sqrt()
+  let delta = treatment.mean - control.mean
+  let standardized = if delta.is_inf() {
+    (treatment.mean / scale - control.mean / scale) / pooled
+  } else if scale >= 1.0 {
+    delta / (scale * pooled)
+  } else {
+    delta / scale / pooled
+  }
   let j = 1.0 - 3.0 / (4.0 * df - 1.0)
-  let effect = j * (treatment.mean - control.mean) / pooled.sqrt()
+  let effect = j * standardized
+  if effect == 0.0 && treatment.mean != control.mean {
+    raise Invalid("standardized effect underflow")
+  }
   let variance = (nt + nc) / (nt * nc) +
-    effect * effect / (2.0 * (nt + nc - 3.94))
+    effect * (effect / (2.0 * (nt + nc - 3.94)))
   study(id, effect, variance, group~)
 }

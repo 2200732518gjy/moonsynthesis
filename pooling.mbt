@@ -117,21 +117,76 @@ fn weighted_offset(
   origin : Double,
   scale : Double,
   tau2 : Double,
-) -> Double {
+) -> (Double, Double) {
   let terms : Array[Double] = []
+  let corrections : Array[Double] = []
   for i in 0..<studies.length() {
     let x = studies[i].effect - origin
     let w = weights[i]
-    let total = studies[i].variance + tau2
+    let v = studies[i].variance
+    let total = v + tau2
+    // Even w == 1 may be rounded: v + tau2 can lose all of v.
+    let back = w * total
+    let remainder = scale -
+      back -
+      product_tail(w, total, back) -
+      w * difference_tail(v, -tau2, total)
+    let low = remainder / total
+    corrections.push(low)
     let term = w * x
     terms.push(term)
-    if w != 1.0 && x != 0.0 {
-      let back = w * total
-      let remainder = scale - back - product_tail(w, total, back)
-      terms.push(product_tail(w, x, term) + remainder / total * x)
-    }
+    terms.push(
+      product_tail(w, x, term) +
+      low * x +
+      w * difference_tail(studies[i].effect, origin, x),
+    )
   }
-  accurate_sum(terms)
+  let (den, den_tail) = sum_parts(weights)
+  let (num, num_tail) = sum_parts(terms)
+  let offset = (num + num_tail) / den
+  let back = den * offset
+  let tail = accurate_sum([
+      num,
+      -back,
+      num_tail,
+      -product_tail(den, offset, back),
+      -offset * (den_tail + accurate_sum(corrections)),
+    ]) /
+    den
+  let center = origin + offset
+  let low = difference_tail(origin, -offset, center) + tail
+  let estimate = center + low
+  (estimate, difference_tail(center, -low, estimate))
+}
+
+///|
+// Rounding each squared residual before addition can erase the entire Q.
+// Rescale only in the tiny range, with one rounding back to physical units.
+fn residual_squares(residuals : Array[Double]) -> Double raise SynthesisError {
+  let mut peak = 0.0
+  for r in residuals {
+    peak = peak.max(r.abs())
+  }
+  if peak == 0.0 {
+    return 0.0
+  }
+  let q = if peak < 1.0e-150 {
+    accurate_sum(
+      residuals.map(r => {
+        let z = r / peak
+        z * z
+      }),
+    ) *
+    peak *
+    peak
+  } else {
+    accurate_sum(residuals.map(r => r * r))
+  }
+  require_finite(q, "residual Q")
+  if q <= 0.0 {
+    raise Invalid("residual Q underflow")
+  }
+  q
 }
 
 ///|
@@ -181,26 +236,29 @@ fn pooled_centered(
   }
   let origin = effect_origin(studies, weights)
   let sum = accurate_sum(weights)
-  let offset = weighted_offset(studies, weights, origin, scale, tau2) / sum
-  let estimate = origin + offset
+  let (estimate, offset) = weighted_offset(
+    studies, weights, origin, scale, tau2,
+  )
   let variance = scale / sum
   require_finite(estimate, "pooled estimate")
   if variance <= 0.0 {
     raise Invalid("pooled variance underflow")
   }
   require_finite(variance, "pooled variance")
-  let squares : Array[Double] = []
+  let residuals : Array[Double] = []
   for i in 0..<studies.length() {
     weights[i] = weights[i] / sum
     if weights[i] <= 0.0 {
       raise Invalid("normalized weight underflow")
     }
-    let residual = (studies[i].effect - origin - offset) /
+    let residual = (studies[i].effect - estimate - offset) /
       (studies[i].variance + tau2).sqrt()
-    squares.push(residual * residual)
+    residuals.push(residual)
   }
-  let q = accurate_sum(squares)
-  require_finite(q, "residual Q")
+  let q = residual_squares(residuals)
+  if q == 0.0 && studies.any(s => s.effect != studies[0].effect) {
+    raise Invalid("residual Q underflow")
+  }
   let pool : Pool = {
     estimate,
     variance,
@@ -209,7 +267,7 @@ fn pooled_centered(
     tau2,
     residual_q: q,
   }
-  (pool, origin, offset)
+  (pool, estimate, offset)
 }
 
 ///|

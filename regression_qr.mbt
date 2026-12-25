@@ -210,7 +210,7 @@ fn weighted_qr(
   } else {
     refine_fit(x, y, v, tau, beta, inverse)
   }
-  let mut residual_q = 0.0
+  let residuals = zeros(k)
   let mut score = 0.0
   let mut trace = 0.0
   for i in 0..<k {
@@ -219,13 +219,27 @@ fn weighted_qr(
     for j in 0..<p {
       leverage = leverage + q[j][i] * q[j][i]
     }
-    residual_q = residual_q + weights[i] * residual * residual
-    trace = trace + weights[i] * (1.0 - leverage).max(0.0)
+    // H = Q Q' is a projector: sum_{l != i} H_il^2 = h_i (1-h_i).
+    // Subtracting h_i from 1 directly near unit leverage can erase a full
+    // term of tr(P) once multiplied by the dominant observation's weight.
+    let deficit = if leverage > 0.9 {
+      let mut off_diag = 0.0
+      for l in 0..<k {
+        if l != i {
+          let h = accurate_sum(Array::makei(p, j => q[j][i] * q[j][l]))
+          off_diag = off_diag + h * h
+        }
+      }
+      off_diag / leverage
+    } else {
+      1.0 - leverage
+    }
+    residuals[i] = residual * weights[i].sqrt()
+    trace = trace + weights[i] * deficit
     // 2*d log L_REML / d tau = y'P^2 y - tr(P).
-    score = score +
-      weights[i] * (weights[i] * residual * residual - (1.0 - leverage))
+    score = score + weights[i] * (residuals[i] * residuals[i] - deficit)
   }
-  require_finite(residual_q, "regression residual Q")
+  let residual_q = residual_squares(residuals)
   require_finite(score, "REML score")
   // Minus twice restricted log-likelihood up to constants independent of tau.
   let mut objective = residual_q

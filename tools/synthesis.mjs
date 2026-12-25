@@ -9,21 +9,20 @@ try {
   if (process.argv.length > 3) throw new Error('usage: node tools/synthesis.mjs [request.json]');
   const input = process.argv[2];
   const descriptor = input ? fs.openSync(input, 'r') : 0;
-  const chunks = [];
+  // A short pipe read must not retain an entire slab per returned byte.
+  const bytes = Buffer.alloc(limit + 1);
   let total = 0;
   try {
     while (true) {
-      const chunk = Buffer.alloc(Math.min(65536, limit + 1 - total));
-      const read = fs.readSync(descriptor, chunk, 0, chunk.length, null);
+      const read = fs.readSync(descriptor, bytes, total, bytes.length - total, null);
       if (!read) break;
       total += read;
       if (total > limit) throw new Error('input exceeds 1048576 bytes');
-      chunks.push(chunk.subarray(0, read));
     }
   } finally {
     if (input) fs.closeSync(descriptor);
   }
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, total));
   if (!fs.existsSync(built)) throw new Error('run moon build --target js --release first');
   process.argv = [process.execPath, built, text];
   await import(pathToFileURL(built));

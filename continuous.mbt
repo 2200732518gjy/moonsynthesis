@@ -34,7 +34,16 @@ pub fn mean_difference(
   validate_arm(treatment)
   validate_arm(control)
   let effect = treatment.mean - control.mean
-  let variance = treatment.sd * treatment.sd / treatment.n.to_double() +
-    control.sd * control.sd / control.n.to_double()
+  let scale = treatment.sd.max(control.sd)
+  if scale <= 0.0 {
+    raise Invalid("variance must be positive")
+  }
+  let a = treatment.sd / scale
+  let b = control.sd / scale
+  let variance = (
+      a * a / treatment.n.to_double() + b * b / control.n.to_double()
+    ) *
+    scale *
+    scale
   study(id, effect, variance, group~)
 }

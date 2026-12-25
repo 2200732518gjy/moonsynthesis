@@ -16,3 +16,12 @@ test "mean difference keeps direction and sampling uncertainty" {
   }
   assert_true(bad)
 }
+
+///|
+test "arm variances are divided before restoring physical units" {
+  let a : Arm = { n: 20, mean: 1.0, sd: 2.0e154, }
+  let b : Arm = { n: 20, mean: 0.0, sd: 2.0e154, }
+  let md = mean_difference("x", a, b)
+  assert_eq(md.effect, 1.0)
+  assert_true((md.variance / 4.0e307 - 1.0).abs() < 1.0e-14)
+}

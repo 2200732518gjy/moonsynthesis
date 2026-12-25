@@ -66,7 +66,9 @@ pub fn subgroups(
     }
     validate_studies(members, 2)
     let (fit, base, offset) = pooled_centered(members, 0.0)
-    centers.push(study(label, base - origin + offset, fit.variance))
+    centers.push(
+      study(label, accurate_sum([base, -origin, offset]), fit.variance),
+    )
     within_q = within_q + fit.residual_q
     groups.push({
       label,

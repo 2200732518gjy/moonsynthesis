@@ -76,4 +76,22 @@ for version in (1, 2):
     for token, valid in [('999999990e-1', True), ('99999999.000000001', False), ('1e-999', False)]:
         sample = doc.replace('"events": 99999999', f'"events": {token}')
         assert json.loads(invoke(sample.encode()).stdout)['ok'] is valid
+
+# Deterministic short reads: check backing storage, not just bytes returned.
+short_reads = r"""
+import fs from 'node:fs';
+import {pathToFileURL} from 'node:url';
+const original = fs.readSync;
+const buffers = new Set();
+fs.readSync = (fd, buf, off, size, pos) => {
+  if (fd !== 0) return original(fd, buf, off, size, pos);
+  buffers.add(buf.buffer);
+  return original(fd, buf, off, Math.min(5, size), pos);
+};
+await import(pathToFileURL(process.argv[1]));
+if ([...buffers].reduce((n,b) => n + b.byteLength, 0) > 1048577) process.exitCode = 3;
+"""
+fragmented = subprocess.run(['node','--input-type=module','-e',short_reads,str(CLI)],
+                            input=body, capture_output=True,timeout=30)
+assert fragmented.returncode == 0 and json.loads(fragmented.stdout) == response
 print(json.dumps(dict(workflow='seven outputs, sensitivity, hostile labels, malformed JSON, bounded UTF8 IO, v1/v2 exact integer tokens', passed=True)))

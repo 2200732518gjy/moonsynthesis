@@ -186,3 +186,25 @@ test "public array snapshots cannot alter future predictions or JSON" {
   assert_eq(fit.to_json().stringify(), report)
   assert_eq(pool.to_json().stringify(), summary)
 }
+
+///|
+test "REML score preserves the residual leverage of a near-dominant study" {
+  // In a single residual contrast variance is v1 + v2 + 2*tau2.
+  // A third, singleton level contributes no residual information.
+  for v in [1.0e-12, 1.0e-14, 1.0e-16] {
+    for d in [1.00000002, 1.0000001, 0.99999999] {
+      let a = study("a", 0.0, v)
+      let b = study("b", d, 1.0)
+      let expected = ((d * d - 1.0 - v) / 2.0).max(0.0)
+      for pair in [[a, b], [b, a]] {
+        assert_true((tau_reml(pair) - expected).abs() < 1.0e-11)
+        let model = meta_regression(
+          [pair[0], pair[1], study("c", -1.0, 1.0)],
+          [[0.0], [0.0], [1.0]],
+          ["singleton"],
+        )
+        assert_true((model.tau2() - expected).abs() < 1.0e-11)
+      }
+    }
+  }
+}

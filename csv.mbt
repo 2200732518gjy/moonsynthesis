@@ -3,15 +3,16 @@
 /// Text labels receive an apostrophe before spreadsheet formula prefixes;
 /// numeric cells stay numeric. CSV therefore is a safe report, not lossless storage.
 fn csv_text(value : String) -> String {
-  let trimmed = value.trim()
-  let dangerous = value.has_prefix("'") ||
-    trimmed.has_prefix("=") ||
-    trimmed.has_prefix("+") ||
-    trimmed.has_prefix("-") ||
-    trimmed.has_prefix("@") ||
+  let mut dangerous = value.has_prefix("'") ||
     value.has_prefix("\t") ||
     value.has_prefix("\r") ||
     value.has_prefix("\n")
+  for c in value {
+    if !c.is_whitespace() && c != '\uFEFF' {
+      dangerous = dangerous || c == '=' || c == '+' || c == '-' || c == '@'
+      break
+    }
+  }
   let prefix = if dangerous { "'" } else { "" }
   "\"" + prefix + value.replace_all(old="\"", new="\"\"") + "\""
 }

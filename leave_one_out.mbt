@@ -24,6 +24,7 @@ pub fn leave_one_out(
     raise Invalid("refitting workflow exceeds 64 studies")
   }
   let baseline = analyze(studies, model~, inference~, alpha~)
+  let (_, base, offset) = pooled_centered(studies, baseline.pool.tau2)
   let output : Array[Deletion] = []
   for omitted in 0..<studies.length() {
     let subset : Array[Study] = []
@@ -33,7 +34,10 @@ pub fn leave_one_out(
       }
     }
     let analysis = analyze(subset, model~, inference~, alpha~)
-    let estimate_shift = analysis.pool.estimate - baseline.pool.estimate
+    // The two absolute means may round to the same Double. Retain the
+    // refit's own variance component and both parts of each mean.
+    let (_, center, correction) = pooled_centered(subset, analysis.pool.tau2)
+    let estimate_shift = accurate_sum([center, -base, correction, -offset])
     require_finite(estimate_shift, "deletion shift")
     output.push({ omitted_id: studies[omitted].id, analysis, estimate_shift, })
   }

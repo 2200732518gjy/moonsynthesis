@@ -210,6 +210,9 @@ pub fn meta_regression(
   let (tau, fit, iterations) = solve_reml(x, y, v)
   let tau2 = tau * vscale
   require_finite(tau2, "REML tau2")
+  if tau > 0.0 && tau2 == 0.0 {
+    raise Invalid("REML variance underflow")
+  }
   // With only an intercept, pooling and regression are the same model.
   // Reuse the compensated weights in original units, including for HK.
   let pooled = if m == 0 { Some(pool_at(studies, tau2)) } else { None }
@@ -451,6 +454,9 @@ pub fn tau_reml(studies : Array[Study]) -> Double raise SynthesisError {
   let (tau, _, _) = solve_reml(Array::makei(studies.length(), _ => [1.0]), y, v)
   let tau2 = tau * vscale
   require_finite(tau2, "REML tau2")
+  if tau > 0.0 && tau2 == 0.0 {
+    raise Invalid("REML variance underflow")
+  }
   tau2
 }
 
