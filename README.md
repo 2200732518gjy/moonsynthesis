@@ -12,6 +12,12 @@ MoonSynthesis 是用 MoonBit 实现的独立研究汇总数据 Meta 分析库，
 
 这些功能要求效应方向、量纲、结局定义和采样单位可比较；输入层只能检查数据结构，不能证明研究独立性或可合并性。
 
+## 0.2.6 回归精度与标签校验修复
+
+0.2.5 在不同协变量水平的效应相差悬殊时，可能丢失组内差异，导致残差 Q、REML 方差或预测区间不正确。请用修订版重新拟合此类数据。例如，协变量为 1 的三项效应均为 −10¹⁶，协变量为 0 的两项效应为 −1 和 1，各采样方差均为 0.5。组内残差平方和为 2，固定权重下残差 Q 为 4，REML 方差应为 1/6。详见[计算与验证](docs/modeling.md)。
+
+研究 ID、启用亚组分析时的分组名和回归协变量名不能完全由 Unicode 空白组成；非空白标签保留原文。公共接口和 JSON 结构不变。
+
 ## 0.2.5 数值与导出修复
 
 复验本节请在 0.2.5 源码目录执行文末命令；`verify_readme.py` 通过临时工作区引用当前源树，不从注册表取代它。公开 API 与 JSON 字段不变。对旧版中病态设计、极端权重、近似重合的区间、多峰 REML 以及有重名风险的导出，请用修订源码重新计算。
@@ -41,12 +47,12 @@ python tools/check_toolchain.py
 
 核心库和四个示例支持 wasm-gc、wasm、JS、native，批处理 stdin/文件适配器需要 Node.js 22+。Python/R 只用于独立开发验证。
 
-本源码的目标版本为 `0.2.5`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
+本源码的目标版本为 `0.2.6`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
 
 ```sh
 moon new synthesis-consumer --user example
 cd synthesis-consumer
-moon add 2200732518gjy/moonsynthesis@0.2.5
+moon add 2200732518gjy/moonsynthesis@0.2.6
 ```
 
 此处样例仅在测试中调用依赖，在消费包的 `moon.pkg` 中加入测试专用导入：
@@ -91,7 +97,7 @@ test "study-level moderator model" {
 git clone https://github.com/2200732518gjy/moonsynthesis.git
 cd moonsynthesis
 # 仅在对应 tag 发布后执行；若已有本地候选源码，从下面的 moon run 开始
-git checkout v0.2.5
+git checkout v0.2.6
 moon run examples/quickstart --target wasm-gc
 moon run examples/sensitivity --target wasm-gc
 moon run examples/binary --target wasm-gc

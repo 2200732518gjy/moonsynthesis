@@ -1,6 +1,6 @@
 name = "2200732518gjy/moonsynthesis"
 
-version = "0.2.5"
+version = "0.2.6"
 
 readme = "README.md"
 

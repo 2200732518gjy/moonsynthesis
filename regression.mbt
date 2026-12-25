@@ -79,17 +79,37 @@ pub fn Regression::residual_df(self : Regression) -> Int32 {
 }
 
 ///|
+// Low part of a-b when d is its rounded value.
+fn difference_tail(a : Double, b : Double, d : Double) -> Double {
+  if a.abs() >= b.abs() {
+    a - d - b
+  } else {
+    a - (d + b)
+  }
+}
+
+///|
 /// Standardize once with an order-independent effect origin. The variance
 /// estimator is also usable when an absolute confidence interval would round away.
 fn scaled_effects(
   studies : Array[Study],
+  with_moderators~ : Bool = false,
 ) -> (Double, Double, Array[Double], Array[Double]) raise SynthesisError {
   let k = studies.length()
   let mut vscale = studies[0].variance
   for s in studies {
     vscale = vscale.min(s.variance)
   }
-  let origin = effect_origin(studies, studies.map(s => vscale / s.variance))
+  let anchor = effect_origin(studies, studies.map(s => vscale / s.variance))
+  // A distant anchor may erase the entire dispersion of a second level.
+  // Keep the translation only when each centered response is exact. The
+  // intercept-only fit uses its own compensated pooling coordinates.
+  let origin = if with_moderators &&
+    studies.any(s => difference_tail(s.effect, anchor, s.effect - anchor) != 0.0) {
+    0.0
+  } else {
+    anchor
+  }
   // Scale by a power of two: dividing by sqrt(min variance) directly
   // can discard the difference of two representable effects before QR.
   // Round down so every scaled variance is >= 1, as the REML bound needs.
@@ -127,7 +147,7 @@ pub fn meta_regression(
     )
   }
   for j in 0..<m {
-    if names[j].trim().length() == 0 ||
+    if blank_label(names[j]) ||
       names[j].length() > 128 ||
       names[j] == "intercept" {
       raise Invalid("invalid moderator name")
@@ -156,7 +176,16 @@ pub fn meta_regression(
       hi = hi.max(row[j])
     }
     center[j] = lo / 2.0 + hi / 2.0
-    scale[j] = (hi - center[j]).abs().max((lo - center[j]).abs())
+    // As with y, keep the design reversible. In particular, division by
+    // a non-binary range can introduce artificial residuals on steep lines.
+    if moderators.any(row => {
+        difference_tail(row[j], center[j], row[j] - center[j]) != 0.0
+      }) {
+      center[j] = 0.0
+    }
+    let range = (hi - center[j]).abs().max((lo - center[j]).abs())
+    let unit = (range.reinterpret_as_uint64() & 0x7ff0000000000000UL).reinterpret_as_double()
+    scale[j] = if unit == 0.0 { range } else { unit }
     require_finite(scale[j], "moderator range")
     if scale[j] <= 0.0 {
       raise Invalid("constant moderator duplicates intercept")
@@ -171,7 +200,7 @@ pub fn meta_regression(
       }
     })
   })
-  let (vscale, origin, y, v) = scaled_effects(studies)
+  let (vscale, origin, y, v) = scaled_effects(studies, with_moderators=m > 0)
   let yscale = vscale.sqrt()
   let residual_heterogeneity_q = if m == 0 {
     fixed(studies).residual_q
@@ -369,11 +398,29 @@ fn Regression::prediction_moments(
   for a in x {
     require_finite(a, "scaled prediction moderator")
   }
-  let scaled_mean = fitted_sum(
-    x,
+  // Return to effect units before summation, exactly as for the raw
+  // intercept. A new prediction row can have an inexact translation even
+  // when every training row was exactly representable.
+  let row = x.map(a => a * self.effect_scale)
+  let tails = zeros(p)
+  for j in 1..<p {
+    let a = moderators[j - 1]
+    let b = self.prediction_center[j - 1]
+    tails[j] = difference_tail(a, b, a - b) /
+      self.prediction_scale[j - 1] *
+      self.effect_scale
+  }
+  let estimate = fitted_sum(
+    row,
     self.prediction_beta,
     self.prediction_adjustment,
-    0.0,
+    self.effect_origin,
+    extra=fitted_sum(
+      tails,
+      self.prediction_beta,
+      self.prediction_adjustment,
+      0.0,
+    ),
   )
   let components = Array::makei(p, l => {
     accurate_sum(Array::makei(p, j => x[j] * self.prediction_inverse[j][l]))
@@ -391,7 +438,6 @@ fn Regression::prediction_moments(
     let scaled = a / largest
     sum_squares = sum_squares + scaled * scaled
   }
-  let estimate = self.effect_origin + self.effect_scale * scaled_mean
   let standard_error = self.effect_scale *
     (largest * (sum_squares * self.prediction_factor).sqrt())
   (estimate, standard_error)

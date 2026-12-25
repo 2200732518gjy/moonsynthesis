@@ -35,7 +35,7 @@ pub fn subgroups(
   validate_studies(studies, 4)
   let labels : Array[String] = []
   for s in studies {
-    if s.group.trim().length() == 0 {
+    if blank_label(s.group) {
       raise Invalid("subgroup labels must be nonempty")
     }
     let mut exists = false

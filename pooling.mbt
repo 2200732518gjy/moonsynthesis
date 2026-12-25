@@ -68,6 +68,12 @@ pub fn pool_at(
 ///|
 /// Neumaier summation also retains the small term when a larger one follows.
 fn accurate_sum(values : Array[Double]) -> Double {
+  let (sum, correction) = sum_parts(values)
+  sum + correction
+}
+
+///|
+fn sum_parts(values : Array[Double]) -> (Double, Double) {
   let mut sum = 0.0
   let mut correction = 0.0
   for a in values {
@@ -80,7 +86,7 @@ fn accurate_sum(values : Array[Double]) -> Double {
     correction = correction + error
     sum = next
   }
-  sum + correction
+  (sum, correction)
 }
 
 ///|

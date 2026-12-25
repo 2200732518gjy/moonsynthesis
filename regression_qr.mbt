@@ -16,7 +16,7 @@ fn zeros(n : Int32) -> Array[Double] {
 }
 
 ///|
-/// Reuse the same factors for the initial fit and for a residual correction.
+/// Initial projection and triangular solve in the weighted design.
 fn qr_coefficients(
   q : Array[Array[Double]],
   r : Array[Array[Double]],
@@ -63,8 +63,20 @@ fn fitted_sum(
   beta : Array[Double],
   adjustment : Array[Double],
   offset : Double,
+  extra~ : Double = 0.0,
 ) -> Double {
-  let terms = [offset]
+  accurate_sum(fitted_terms(row, beta, adjustment, offset, extra))
+}
+
+///|
+fn fitted_terms(
+  row : Array[Double],
+  beta : Array[Double],
+  adjustment : Array[Double],
+  offset : Double,
+  extra : Double,
+) -> Array[Double] {
+  let terms = [offset, extra]
   for j in 0..<beta.length() {
     let a = row[j]
     let term = a * beta[j]
@@ -76,7 +88,46 @@ fn fitted_sum(
       terms.push(a * adjustment[j])
     }
   }
-  accurate_sum(terms)
+  terms
+}
+
+///|
+// With large *noisy* effects a small level mean can still be swamped by
+// rounding the residuals or projecting them onto rounded Q columns. Evaluate
+// X'W(y-X beta) with both parts of each residual, product and division. Apply
+// the existing triangular factors to this correction, never form X'WX.
+fn refine_fit(
+  x : Array[Array[Double]],
+  y : Array[Double],
+  v : Array[Double],
+  tau : Double,
+  beta : Array[Double],
+  inverse : Array[Array[Double]],
+) -> Array[Double] {
+  let p = beta.length()
+  let projections : Array[Array[Double]] = Array::makei(p, _ => [])
+  for i in 0..<y.length() {
+    let (sum, tail) = sum_parts(fitted_terms(x[i], beta, [], -y[i], 0.0))
+    let d = v[i] + tau
+    let d_tail = difference_tail(v[i], -tau, d)
+    let high = -sum / d
+    let back = high * d
+    let low = (-sum - back - product_tail(high, d, back) - tail - high * d_tail) /
+      d
+    for j in 0..<p {
+      let a = x[i][j]
+      let term = high * a
+      projections[j].push(term)
+      projections[j].push(product_tail(high, a, term) + low * a)
+    }
+  }
+  let gradient = projections.map(accurate_sum)
+  let z = Array::makei(p, j => {
+    accurate_sum(Array::makei(j + 1, i => inverse[i][j] * gradient[i]))
+  })
+  Array::makei(p, j => {
+    accurate_sum(Array::makei(p - j, i => inverse[j][j + i] * z[j + i]))
+  })
 }
 
 ///|
@@ -151,31 +202,19 @@ fn weighted_qr(
   if inverse_norm_sq * p.to_double() >= 1.0e20 {
     raise Invalid("rank deficient or ill-conditioned moderator design")
   }
-  let residuals = Array::makei(k, i => -fitted_sum(x[i], beta, [], -y[i]))
-  let mut peak = 0.0
-  let mut error = 0.0
-  for i in 0..<k {
-    peak = peak.max(y[i].abs())
-    error = error.max(residuals[i].abs())
-  }
-  // When a nearly exact fit loses six or more digits to subtraction,
-  // project its small residual once. Keep that update separate even if it
-  // would round away when added to a large slope. Avoid projecting ordinary
-  // noisy residuals, whose rounding can exceed the signal of a small mean.
-  let adjustment = if p > 1 && error > 0.0 && error <= 1.0e-6 * peak {
-    qr_coefficients(q, r, weights, residuals)
-  } else {
+  // Do not switch algorithms based on the global peak: even a relatively
+  // small residual can dwarf another level's signal. Keep the correction
+  // separate when it would round away in a large coefficient.
+  let adjustment = if p == 1 {
     []
+  } else {
+    refine_fit(x, y, v, tau, beta, inverse)
   }
   let mut residual_q = 0.0
   let mut score = 0.0
   let mut trace = 0.0
   for i in 0..<k {
-    let residual = if adjustment.length() == 0 {
-      residuals[i]
-    } else {
-      -fitted_sum(x[i], beta, adjustment, -y[i])
-    }
+    let residual = -fitted_sum(x[i], beta, adjustment, -y[i])
     let mut leverage = 0.0
     for j in 0..<p {
       leverage = leverage + q[j][i] * q[j][i]

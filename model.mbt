@@ -27,13 +27,25 @@ fn require_finite(x : Double, label : String) -> Unit raise SynthesisError {
 }
 
 ///|
+// Labels are identifiers: reject a missing value without normalizing a
+// nonblank label (including its leading and trailing whitespace).
+fn blank_label(label : String) -> Bool {
+  for c in label {
+    if !c.is_whitespace() {
+      return false
+    }
+  }
+  true
+}
+
+///|
 pub fn study(
   id : String,
   effect : Double,
   variance : Double,
   group~ : String = "",
 ) -> Study raise SynthesisError {
-  if id.trim().length() == 0 || id.length() > 256 {
+  if blank_label(id) || id.length() > 256 {
     raise Invalid("study id length must be 1..256")
   }
   if group.length() > 256 {
