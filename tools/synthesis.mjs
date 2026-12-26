@@ -8,7 +8,8 @@ const built = path.join(root, '_build/js/release/build/cmd/protocol/protocol.js'
 try {
   if (process.argv.length > 3) throw new Error('usage: node tools/synthesis.mjs [request.json]');
   const input = process.argv[2];
-  const descriptor = input ? fs.openSync(input, 'r') : 0;
+  if (input === '') throw new Error('request file path must not be empty');
+  const descriptor = input === undefined ? 0 : fs.openSync(input, 'r');
   // A short pipe read must not retain an entire slab per returned byte.
   const bytes = Buffer.alloc(limit + 1);
   let total = 0;
@@ -20,7 +21,7 @@ try {
       if (total > limit) throw new Error('input exceeds 1048576 bytes');
     }
   } finally {
-    if (input) fs.closeSync(descriptor);
+    if (input !== undefined) fs.closeSync(descriptor);
   }
   const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, total));
   if (!fs.existsSync(built)) throw new Error('run moon build --target js --release first');

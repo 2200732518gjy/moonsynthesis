@@ -51,12 +51,12 @@ python tools/check_toolchain.py
 
 核心库和四个示例支持 wasm-gc、wasm、JS、native，批处理 stdin/文件适配器需要 Node.js 22+。Python/R 只用于独立开发验证。
 
-本源码的目标版本为 `0.2.7`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
+本源码的目标版本为 `0.2.8`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
 
 ```sh
 moon new synthesis-consumer --user example
 cd synthesis-consumer
-moon add 2200732518gjy/moonsynthesis@0.2.7
+moon add 2200732518gjy/moonsynthesis@0.2.8
 ```
 
 此处样例仅在测试中调用依赖，在消费包的 `moon.pkg` 中加入测试专用导入：
@@ -101,7 +101,7 @@ test "study-level moderator model" {
 git clone https://github.com/2200732518gjy/moonsynthesis.git
 cd moonsynthesis
 # 仅在对应 tag 发布后执行；若已有本地候选源码，从下面的 moon run 开始
-git checkout v0.2.7
+git checkout v0.2.8
 moon run examples/quickstart --target wasm-gc
 moon run examples/sensitivity --target wasm-gc
 moon run examples/binary --target wasm-gc
@@ -110,7 +110,7 @@ moon build --target js --release --deny-warn
 node tools/synthesis.mjs examples/request.json
 ```
 
-最后一个命令返回一份 JSON。`results.summary.pool.estimate` 约为 `0.3601137463`，`tau2` 约为 `0.0579425008`，另含其余六种输出。也可用 `node tools/synthesis.mjs < examples/request.json` 从 stdin 读取。适配器只读指定文件或 stdin，结果写 stdout；请求不能选择输出文件路径。解析和统计错误返回 `ok:false`，进程退出码仍为 0；IO、无效 UTF-8、超大输入或未构建等主机错误退出 2 并写 stderr。
+最后一个命令返回一份 JSON。`results.summary.pool.estimate` 约为 `0.3601137463`，`tau2` 约为 `0.0579425008`，另含其余六种输出。也可用 `node tools/synthesis.mjs < examples/request.json` 从 stdin 读取。只有省略文件参数才读取 stdin；显式传入空字符串会立即报错并退出 2，不会读取管道。适配器只读指定文件或 stdin，结果写 stdout；请求不能选择输出文件路径。解析和统计错误返回 `ok:false`，进程退出码仍为 0；IO、无效 UTF-8、超大输入或未构建等主机错误退出 2 并写 stderr。
 
 ## 算法与 API
 
@@ -189,7 +189,7 @@ Normal 使用 z，ModifiedHK 的协方差倍率为 max(1,Q/(k-p))，使用 t(k-p
 - alpha 在 [0.0001,0.5]，效应有限、方差有限且正。正态分位数在 [0,4] 以正项级数求中心概率并二分反解；Student t 使用 Lanczos、正则 beta 连分式与二分。差分检查容差写在验证脚本中，不是任意极端输入的精度保证。
 - 使用缩放权重减少 1/v 溢出，但极端动态范围、中间量溢出、合并方差下溢和无法表示的区间都会报错；不承诺处理所有有限 Double 的组合。
 - 请求最大 1048576 个 UTF-16 单元、嵌套深度 16，重复 JSON 键拒绝；Node 入口更严格限制为 1048576 字节并要求有效 UTF-8。
-- CSV 使用 CRLF、全字段引号及双引号转义；危险文本前缀和原有首位单引号前均再加一个单引号，避免标签碰撞；原始标识请读取 JSON。SVG 只含静态图形和转义文本，禁用 XML 非法控制字符；研究行统一加序号，超过 24 个 UTF-16 单元的标签显示为 Study 加序号，完整值保留在 title。长图不分页。
+- CSV 使用 CRLF、全字段引号及双引号转义；危险文本前缀和原有首位单引号前均再加一个单引号，避免标签碰撞；原始标识请读取 JSON。SVG 只含静态图形和转义文本，禁用 XML 非法控制字符；研究行统一加序号，按序号和字符估算宽度，过宽的研究名显示为 Study 加序号。行标签限定在绘图区左侧，过长的图标题以省略号标记缩略，完整原文保留在相应的 `<title>` 中。长图不分页。
 - 不支持相关研究、多结局/网络 Meta、出版偏倚诊断、个体层因果推断、序贯检验或研究检索；不输出医疗、政策或业务决策建议。
 
 ## 检查与独立验证

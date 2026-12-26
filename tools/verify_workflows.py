@@ -11,6 +11,9 @@ def invoke(body, file=False):
         return subprocess.run(['node',str(CLI)],input=body,capture_output=True,timeout=30)
 
 body = (ROOT/'examples/request.json').read_bytes()
+# Only omission selects stdin. An explicit empty path must not read a valid pipe.
+empty = subprocess.run(['node', str(CLI), ''], input=body, capture_output=True, timeout=10)
+assert empty.returncode == 2 and empty.stdout == b'' and b'empty' in empty.stderr
 process = invoke(body)
 assert process.returncode == 0
 response = json.loads(process.stdout)
@@ -43,9 +46,23 @@ cells = list(csv.reader(io.StringIO(export['csv'], newline='')))
 assert [row[1] for row in cells[1:-1]] == ["'=lab", "''=lab", *ids[2:]]
 ns = '{http://www.w3.org/2000/svg}'
 groups = ET.fromstring(export['svg']).findall(ns+'g')
-assert [g.find(ns+'text').text for g in groups] == [
+assert [g.find(ns+'svg/'+ns+'text').text for g in groups] == [
     '1. =lab', "2. '=lab", '3. Study 4', '4. Study 4']
 assert groups[-1].find(ns+'title').text.startswith(ids[-1]+' / ')
+# Check geometry, not only the fallback string: glyphs vary between renderers.
+wide = ['华东地区儿童营养干预多中心随机对照研究二十六期', 'W'*24, '短标题', '<&>'*8]
+for study, label in zip(request['studies'], wide, strict=True):
+    study['id'] = label
+plot = json.loads(invoke(json.dumps(request).encode()).stdout)['results']
+groups = ET.fromstring(plot['svg']).findall(ns+'g')
+for i, (g, label) in enumerate(zip(groups, wide, strict=True), 1):
+    box = g.find(ns+'svg')
+    assert box.get('overflow') == 'hidden'
+    assert float(box.get('x')) + float(box.get('width')) < 250 <= float(g.find(ns+'line').get('x1'))
+    assert g.find(ns+'title').text.startswith(label+' / ')
+    shown = label if i == 3 else f'Study {i}'
+    assert box.find(ns+'text').text == f'{i}. {shown}'
+assert [s['id'] for s in plot['studies']] == wide
 # XML end-of-line normalization must not alias distinct accepted identifiers.
 labels = ['long-observation-reference-a'+sep+'b' for sep in ('\r','\n','\r\n','\t&#13; <&> 💎')]
 for study, label in zip(request['studies'], labels, strict=True):

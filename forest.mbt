@@ -76,6 +76,44 @@ fn svg_label(
 }
 
 ///|
+/// Estimate the space needed at 12px without depending on a font engine.
+/// The row viewport, not this estimate, enforces the separation from the plot.
+fn forest_text_width(c : Char) -> Int32 {
+  match c {
+    'M' | 'W' | 'm' | 'w' | '@' | '%' => 14
+    _ => if c.to_int() < 128 { 9 } else { 14 }
+  }
+}
+
+///|
+fn forest_row_label(id : String, number : String) -> String {
+  let prefix = number + ". "
+  let mut remaining = 222 - prefix.length() * 9
+  for c in id {
+    remaining -= forest_text_width(c)
+    if remaining < 0 {
+      return prefix + "Study " + number
+    }
+  }
+  prefix + id
+}
+
+///|
+fn forest_heading(title : String) -> String {
+  let visible = StringBuilder()
+  let mut remaining = 850
+  for c in title {
+    remaining -= forest_text_width(c)
+    if remaining < 0 {
+      visible.write_string("…")
+      return visible.to_string()
+    }
+    visible.write_char(c)
+  }
+  title
+}
+
+///|
 /// A standalone passive SVG on the additive input scale; no scripts, links,
 /// external fonts, event handlers or user-controlled markup are generated.
 /// Long labels remain in <title> while the visible label uses an ID sequence.
@@ -123,7 +161,7 @@ pub fn render_forest(
     xml_text(title) +
     "</title><rect width=\"900\" height=\"100%\" fill=\"white\"/>",
   )
-  svg_label(output, title, 16.0, 24.0)
+  svg_label(output, forest_heading(title), 16.0, 24.0)
   svg_label(
     output, "Study / additive effect with confidence interval", 16.0, 46.0,
   )
@@ -143,12 +181,14 @@ pub fn render_forest(
     output.write_string(
       "<g><title>" + xml_text(row.id + " / " + row.group) + "</title>",
     )
-    let label = if row.id.length() <= 24 {
-      row.id
-    } else {
-      "Study " + (i + 1).to_string()
-    }
-    svg_label(output, (i + 1).to_string() + ". " + label, 16.0, y + 4.0)
+    // Confine labels to x=14..240 even if the renderer substitutes a wider font.
+    output.write_string(
+      "<svg x=\"14\" y=\"" +
+      (y - 14.0).to_string() +
+      "\" width=\"226\" height=\"28\" overflow=\"hidden\">",
+    )
+    svg_label(output, forest_row_label(row.id, (i + 1).to_string()), 2.0, 18.0)
+    output.write_string("</svg>")
     let x1 = forest_coordinate(row.confidence.lower, lower, span)
     let x2 = forest_coordinate(row.confidence.upper, lower, span)
     let x = forest_coordinate(row.effect, lower, span)
