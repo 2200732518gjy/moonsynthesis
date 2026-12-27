@@ -12,6 +12,10 @@ MoonSynthesis 是用 MoonBit 实现的独立研究汇总数据 Meta 分析库，
 
 这些功能要求效应方向、量纲、结局定义和采样单位可比较；输入层只能检查数据结构，不能证明研究独立性或可合并性。
 
+## 0.2.9 森林图行标题修复
+
+研究 `Trial`（组名 `A / B`）和 `Trial / A`（组名 `B`）过去会生成相同的 SVG 行标题。现在两行的 `<title>` 分别为 `Trial / A \/ B` 和 `Trial \/ A / B`。图上可见的研究名不变，`A/B` 这类短标签也保留原样。需要原始字段时可直接读取 JSON 的 `studies` 输出，或按[行标题规则](docs/protocol-security.md#森林图行标题)解码。
+
 ## 0.2.7 数值与导出修复
 
 修复大基线下留一法位移被舍入为零、大 τ² 下权重差异丢失，以及连续结局因直接平方标准差造成的精度损失。极小残差先缩放再合计；无法表示的非零 Q、单项 Q 贡献和正 REML 方差显式报错。当一项研究的精度显著高于其余研究时，修正接近单位杠杆值的舍入对 REML 方差估计的影响。CSV 对 Unicode 空白后的公式前缀也加引号保护。建议重新计算受影响的结果。公开接口不变。
@@ -51,12 +55,12 @@ python tools/check_toolchain.py
 
 核心库和四个示例支持 wasm-gc、wasm、JS、native，批处理 stdin/文件适配器需要 Node.js 22+。Python/R 只用于独立开发验证。
 
-本源码的目标版本为 `0.2.8`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
+本源码的目标版本为 `0.2.9`。发布前可在项目根目录执行 `python tools/verify_readme.py`，它会创建独立工作区，按下列样例从本地源码消费；**只有在 MoonCakes 可查到该版本后**才使用下面的注册表安装命令：
 
 ```sh
 moon new synthesis-consumer --user example
 cd synthesis-consumer
-moon add 2200732518gjy/moonsynthesis@0.2.8
+moon add 2200732518gjy/moonsynthesis@0.2.9
 ```
 
 此处样例仅在测试中调用依赖，在消费包的 `moon.pkg` 中加入测试专用导入：
@@ -101,7 +105,7 @@ test "study-level moderator model" {
 git clone https://github.com/2200732518gjy/moonsynthesis.git
 cd moonsynthesis
 # 仅在对应 tag 发布后执行；若已有本地候选源码，从下面的 moon run 开始
-git checkout v0.2.8
+git checkout v0.2.9
 moon run examples/quickstart --target wasm-gc
 moon run examples/sensitivity --target wasm-gc
 moon run examples/binary --target wasm-gc
@@ -189,7 +193,8 @@ Normal 使用 z，ModifiedHK 的协方差倍率为 max(1,Q/(k-p))，使用 t(k-p
 - alpha 在 [0.0001,0.5]，效应有限、方差有限且正。正态分位数在 [0,4] 以正项级数求中心概率并二分反解；Student t 使用 Lanczos、正则 beta 连分式与二分。差分检查容差写在验证脚本中，不是任意极端输入的精度保证。
 - 使用缩放权重减少 1/v 溢出，但极端动态范围、中间量溢出、合并方差下溢和无法表示的区间都会报错；不承诺处理所有有限 Double 的组合。
 - 请求最大 1048576 个 UTF-16 单元、嵌套深度 16，重复 JSON 键拒绝；Node 入口更严格限制为 1048576 字节并要求有效 UTF-8。
-- CSV 使用 CRLF、全字段引号及双引号转义；危险文本前缀和原有首位单引号前均再加一个单引号，避免标签碰撞；原始标识请读取 JSON。SVG 只含静态图形和转义文本，禁用 XML 非法控制字符；研究行统一加序号，按序号和字符估算宽度，过宽的研究名显示为 Study 加序号。行标签限定在绘图区左侧，过长的图标题以省略号标记缩略，完整原文保留在相应的 `<title>` 中。长图不分页。
+- CSV 使用 CRLF、全字段引号及双引号转义；危险文本前缀和原有首位单引号前均再加一个单引号，避免标签碰撞；原始标识请读取 JSON。
+- SVG 只含静态图形和转义文本，禁用 XML 非法控制字符；研究行统一加序号，按序号和字符估算宽度，过宽的研究名显示为 Study 加序号。行标签限定在绘图区左侧，过长的图标题以省略号标记缩略。图的 `<title>` 保留完整图标题，行的 `<title>` 可还原完整 ID 和组名。长图不分页。
 - 不支持相关研究、多结局/网络 Meta、出版偏倚诊断、个体层因果推断、序贯检验或研究检索；不输出医疗、政策或业务决策建议。
 
 ## 检查与独立验证

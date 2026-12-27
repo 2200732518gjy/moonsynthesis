@@ -99,6 +99,20 @@ fn forest_row_label(id : String, number : String) -> String {
 }
 
 ///|
+/// Keep exactly one " / ", even if a field borrows a space from the join.
+/// Escape literal backslashes first, then only slashes preceded by a space
+/// in the ID or followed by one in the group. Ordinary A/B stays readable.
+fn forest_row_title(id : String, group : String) -> String {
+  let left = id
+    .replace_all(old="\\", new="\\\\")
+    .replace_all(old=" /", new=" \\/")
+  let right = group
+    .replace_all(old="\\", new="\\\\")
+    .replace_all(old="/ ", new="\\/ ")
+  left + " / " + right
+}
+
+///|
 fn forest_heading(title : String) -> String {
   let visible = StringBuilder()
   let mut remaining = 850
@@ -116,7 +130,7 @@ fn forest_heading(title : String) -> String {
 ///|
 /// A standalone passive SVG on the additive input scale; no scripts, links,
 /// external fonts, event handlers or user-controlled markup are generated.
-/// Long labels remain in <title> while the visible label uses an ID sequence.
+/// Row titles preserve the full ID and group; visible labels may be shortened.
 pub fn render_forest(
   studies : Array[Study],
   model~ : Model = PM,
@@ -179,7 +193,7 @@ pub fn render_forest(
     let row = rows[i]
     let y = 72.0 + i.to_double() * 28.0
     output.write_string(
-      "<g><title>" + xml_text(row.id + " / " + row.group) + "</title>",
+      "<g><title>" + xml_text(forest_row_title(row.id, row.group)) + "</title>",
     )
     // Confine labels to x=14..240 even if the renderer substitutes a wider font.
     output.write_string(

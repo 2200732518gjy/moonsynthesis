@@ -21,8 +21,43 @@ test "XML text preserves CR, LF and literal character references" {
   let svg = render_forest(rows, title="x\r\ny&#13;")
   assert_false(svg.contains("\r"))
   assert_true(svg.contains("<title>x&#13;\ny&amp;#13;</title>"))
-  assert_true(svg.contains("<title>a&#13;b / "))
-  assert_true(svg.contains("<title>a\nb / "))
+  assert_true(svg.contains("<title>a&#13;b / </title>"))
+  assert_true(svg.contains("<title>a\nb / </title>"))
+}
+
+///|
+test "forest row titles distinguish separators in IDs from those in groups" {
+  let id = "International clinical trial"
+  let svg = render_forest([
+    study(id, -1.0, 1.0, group="A / B"),
+    study(id + " / A", 1.0, 1.0, group="B"),
+    study("X /", 0.5, 1.0, group="Y"),
+    study("X", 0.0, 1.0, group="/ Y"),
+    study("A/B", 2.0, 1.0, group="C/D"),
+  ])
+  assert_true(svg.contains("<title>" + id + " / A \\/ B</title>"))
+  assert_true(svg.contains("<title>" + id + " \\/ A / B</title>"))
+  assert_true(svg.contains("<title>X \\/ / Y</title>"))
+  assert_true(svg.contains("<title>X / \\/ Y</title>"))
+  assert_true(svg.contains("<title>A/B / C/D</title>"))
+  assert_true(svg.contains(">3. X /</text>"))
+}
+
+///|
+test "forest row titles escape literal backslashes before XML encoding" {
+  let group = "<&> / \\"
+  let row = study("A \\/ B", -1.0, 1.0, group~)
+  let svg = render_forest([row, study("A / B", 1.0, 1.0, group~)])
+  assert_true(svg.contains("<title>A \\\\/ B / &lt;&amp;&gt; \\/ \\\\</title>"))
+  assert_true(svg.contains("<title>A \\/ B / &lt;&amp;&gt; \\/ \\\\</title>"))
+  assert_true(svg.contains(">1. A \\/ B</text>"))
+  let bad = try {
+    ignore(render_forest([row, study("X", 1.0, 1.0, group="a / \u0001")]))
+    false
+  } catch {
+    Invalid(msg) => msg == "label contains XML-forbidden character"
+  }
+  assert_true(bad)
 }
 
 ///|
@@ -34,7 +69,7 @@ test "forest isolates wide labels and keeps original IDs in row titles" {
     study("短标题", 1.0, 1.0),
   ]
   let svg = render_forest(rows)
-  assert_true(svg.contains("<title>" + wide + " / "))
+  assert_true(svg.contains("<title>" + wide + " / </title>"))
   assert_true(svg.contains(">1. Study 1</text>"))
   assert_true(svg.contains(">2. Study 2</text>"))
   assert_true(svg.contains(">3. 短标题</text>"))

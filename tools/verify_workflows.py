@@ -1,5 +1,5 @@
 """Protocol, CSV, SVG, malformed IO and sensitivity integration checks; stdlib only."""
-import csv, io, json, pathlib, subprocess, tempfile, xml.etree.ElementTree as ET
+import csv, io, json, pathlib, re, subprocess, tempfile, xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLI = ROOT/'tools/synthesis.mjs'
 
@@ -48,7 +48,7 @@ ns = '{http://www.w3.org/2000/svg}'
 groups = ET.fromstring(export['svg']).findall(ns+'g')
 assert [g.find(ns+'svg/'+ns+'text').text for g in groups] == [
     '1. =lab', "2. '=lab", '3. Study 4', '4. Study 4']
-assert groups[-1].find(ns+'title').text.startswith(ids[-1]+' / ')
+assert groups[-1].find(ns+'title').text == ids[-1]+' / '+request['studies'][-1]['group']
 # Check geometry, not only the fallback string: glyphs vary between renderers.
 wide = ['华东地区儿童营养干预多中心随机对照研究二十六期', 'W'*24, '短标题', '<&>'*8]
 for study, label in zip(request['studies'], wide, strict=True):
@@ -59,7 +59,7 @@ for i, (g, label) in enumerate(zip(groups, wide, strict=True), 1):
     box = g.find(ns+'svg')
     assert box.get('overflow') == 'hidden'
     assert float(box.get('x')) + float(box.get('width')) < 250 <= float(g.find(ns+'line').get('x1'))
-    assert g.find(ns+'title').text.startswith(label+' / ')
+    assert g.find(ns+'title').text == label+' / '+request['studies'][i-1]['group']
     shown = label if i == 3 else f'Study {i}'
     assert box.find(ns+'text').text == f'{i}. {shown}'
 assert [s['id'] for s in plot['studies']] == wide
@@ -72,6 +72,26 @@ roundtrip = json.loads(invoke(json.dumps(request).encode()).stdout)['results']
 titles = ET.fromstring(roundtrip['svg']).findall(ns+'g/'+ns+'title')
 assert [t.text for t in titles] == [s['id']+' / '+s['group'] for s in request['studies']]
 assert [s['id'] for s in roundtrip['studies']] == labels
+
+# Decode the actual XML text, not the serialized markup or a re-encoded expectation.
+def row_pair(text):
+    left, right = text.split(' / ')
+    return tuple(re.sub(r'\\([\\/])', r'\1', field) for field in (left, right))
+
+pairs = [
+    ('International clinical trial', 'A / B'), ('International clinical trial / A', 'B'),
+    ('X /', 'Y'), ('X', '/ Y'), ('A/B', 'C/D'), ('短标题', ''),
+    (r'A \/ B', ' / / <&>\r\n\\'), ('A / B', ' / / <&>\r\n\\'),
+    ('💎 / / </title> &amp;', r'G \/ H'),
+]
+request['studies'] = [dict(id=label, group=group, effect=i, variance=1)
+                      for i, (label, group) in enumerate(pairs)]
+export = json.loads(invoke(json.dumps(request).encode()).stdout)['results']
+titles = ET.fromstring(export['svg']).findall(ns+'g/'+ns+'title')
+assert len({t.text for t in titles}) == len(pairs)
+assert [row_pair(t.text) for t in titles] == pairs
+assert [(s['id'], s['group']) for s in export['studies']] == pairs
+
 for bad in [b'{}', b'[]', b'{"version":1,"version":1}', b'NaN', b'{"version":1e999}']:
     p = invoke(bad)
     assert p.returncode == 0 and json.loads(p.stdout)['ok'] is False
